@@ -8,40 +8,53 @@ product
 
 web
 
-> **Updated 2026-10-11:** Polaris is now a personal portfolio manager for India + US with read-only broker-synced real holdings alongside paper portfolios. See `docs/PRD.md` Part III. Where this file says "all trading is paper", read it as "all *trading* is paper; real holdings are read-only".
+> **Updated 2026-12-24.** This page is the short version. The full scope is Part III of the product requirements, and the look is in `docs/DESIGN.md`.
 
 ## Users
 
-A single quant-minded self-directed trader — the person who built and runs it. The context is research and paper trading: sitting with a chart open, deciding whether and how large to take a position, and wanting the discipline of explicit rules rather than gut feel. The job to be done is to turn a symbol into a defensible decision — is there an edge, where's the entry, where's the stop, how big should the position be, and what's the portfolio-level risk of adding it.
+People in India and the US who manage their own investments. They hold shares with one or more brokers, follow a list of stocks, and make up their own minds. They open Polaris to answer three questions, in this order.
 
-The product register is the default, but the surface is split: the app itself (screener, portfolio, dashboard, markets, news, geotrade) is a working tool and reads as **product**, while the landing page at `/` is a presentation surface and operates in **brand** register. Pick the register per task from the surface in focus; both carry equal weight.
+1. **What is the market doing?** Indices, breadth, sectors and movers for both countries.
+2. **How are my real holdings doing?** Read live from their broker. Polaris can't trade them.
+3. **What would happen if I did this?** Paper portfolios, a trade plan, an AI desk, backtests and screens, to test an idea without real money.
+
+Polaris is in an invite-only beta, and every user sees only their own data.
+
+The surface is split. The app is a working tool and reads as **product**. The landing page at `/` is a presentation surface and reads as **brand**. Pick the register from the surface in focus. Both carry equal weight.
 
 ## Product Purpose
 
-Polaris is a personal quant desk: a stock screener and paper-trading platform that unifies the analysis a disciplined trader would otherwise assemble from many tools. It produces a systematic multi-factor trade plan (limit entry, ATR/swing stop, 1.5R/3R targets, factor-vote breakdown, half-Kelly sizing), portfolio risk analytics (VaR/CVaR in dollars, Sharpe, Sortino, max drawdown, beta, diversification, Markowitz optimization), sentiment-scored global news, and a portfolio-aware AI assistant grounded in live signals. Success is measured in decision quality: better-sized positions, clearer risk, and trades taken on rules rather than emotion.
+Polaris puts what a careful investor would otherwise collect from many tools in one place, and explains it. For one stock it works out a plan (entry, stop, targets and a size that fits the risk they chose), shows the readings behind it, and lets them test it against the past. For a portfolio it shows what they own and what it's worth, and for a paper one also how much a bad day could cost. It explains and never advises.
+
+Success is a better decision, not more trades. People should know what they own, size positions to a loss they can live with, and be able to say why they did something.
 
 ## Positioning
 
-A retail-accessible quant desk in a single screen — the institutional machinery of systematic signals, Kelly sizing, dollar-denominated tail risk, and AI grounded in your live portfolio, unified where a professional would normally pay for and stitch together separate terminals.
+Your real holdings and your paper ideas side by side, for India and the US, and never mixed. The methods a professional desk uses, with the working shown in plain words.
 
 ## Brand Personality
 
-Precise, systematic, and quietly elite. The voice is that of a disciplined instrument, not a hype machine: it states the plan and the risk plainly and lets the numbers carry the weight. It should feel powerful and pro-grade — comfortable with ATR, Kelly, and CVaR — while staying approachable and legible rather than intimidating, closer to the polish of TradingView or Robinhood than to a cluttered legacy broker terminal. Confidence comes from clarity and depth, never from spectacle.
+Precise, systematic, and quietly elite. The voice is that of a disciplined instrument, not a hype machine: it states the plan and the risk plainly and lets the numbers carry the weight. It should feel powerful and pro-grade, at ease with stops, drawdowns and value at risk, while staying approachable and legible rather than intimidating, closer to the polish of TradingView or Robinhood than to a cluttered legacy broker terminal. Confidence comes from clarity and depth, never from spectacle.
 
 ## Anti-references
 
 - **Meme / gambling apps** — no confetti, rockets, "to the moon," or gamified dopamine. Nothing that trivializes risk or celebrates a trade; the tone treats capital seriously.
 - **Generic SaaS templates** — no cream/purple gradient landing look, identical feature-card grids, tiny uppercase tracked eyebrows, or hero-metric templates. This is the AI-default that must be actively avoided.
-- **Over-animated spectacle** — motion and glow must serve the data, never become the point. Effects that distract from a chart or a number are a failure, even though the current build leans heavy on them (3D field, meteors, animated gradients) and should be reined in toward the target feel.
+- **Over-animated spectacle** — motion and glow must serve the data, never become the point. Effects that distract from a chart or a number are a failure. The landing page may be cinematic. The app isn't.
 
 ## Design Principles
 
 - **The number is the hero.** Data, signals, and risk figures are the product. Every layout, color, and motion decision either sharpens their legibility or is cut.
 - **Discipline over emotion.** The interface reinforces rules-based trading — explicit entries, stops, R-targets, and sizing shown plainly — and never nudges toward reckless or impulsive action.
-- **Powerful, not intimidating.** Serve genuine depth (Kelly, VaR/CVaR, factor votes) while staying legible and approachable; density is earned by the task, not imposed for effect.
-- **Motion serves state, not spectacle.** Animation conveys change, feedback, and loading. The current spectacle-forward motion is dialed back toward calm, purposeful movement that never competes with the data.
-- **Honest about risk.** All trading is paper; signals and analytics are educational, not advice. The design communicates this plainly rather than implying certainty or guaranteed outcomes.
+- **Powerful, not intimidating.** Serve genuine depth (value at risk, drawdowns, factor votes) while staying legible and approachable; density is earned by the task, not imposed for effect.
+- **Motion serves state, not spectacle.** Animation conveys change, feedback, and loading. It's calm, has a purpose, and never competes with the data.
+- **Honest about risk.** All trading is on paper, real holdings are read-only, and nothing is advice. The design says so plainly and never implies certainty.
+- **Honest about data.** Every figure should be able to say where it came from and how old it is. A missing number is called unavailable, never guessed and never zero.
 
 ## Accessibility & Inclusion
 
-Reduced-motion support is the one hard requirement: `prefers-reduced-motion` must be honored across the motion-heavy surfaces (the 3D candlestick field, GSAP scroll effects, meteors, count-ups), with a calm crossfade or instant fallback. Beyond that, accessibility is kept in mind as best-effort rather than a hard gate for this personal tool — but given the dark, red/green-heavy, data-dense UI, two things are worth carrying forward when touching those surfaces: maintaining readable contrast on numeric readouts (avoid faint gray that vanishes on the dark background), and not relying on color alone to signal up/down (pair green/red with sign, icon, or label).
+WCAG 2.2 AA is required, not best effort. The checks are in `docs/DESIGN.md` §10. Three matter most on a dark screen full of numbers.
+
+- **Contrast.** Numbers stay readable. No faint grey that vanishes on the dark background.
+- **Colour is never the only signal.** Up and down also have a sign and an arrow, and old data says so in words.
+- **Motion.** `prefers-reduced-motion` turns off every scroll effect and count-up, and leaves the finished page.
