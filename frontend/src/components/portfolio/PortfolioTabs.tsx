@@ -8,12 +8,17 @@ import { LinkTabs } from '@/components/ui/Tabs';
 import { usePortfolio } from '@/context/PortfolioContext';
 import { usePortfolioSelection } from './selection';
 
-const TABS = [
-  { href: '/portfolio', label: 'Holdings', real: true },
-  { href: '/portfolio/performance', label: 'Performance', real: true },
-  { href: '/portfolio/activity', label: 'Activity', real: false },
-  { href: '/portfolio/risk', label: 'Risk', real: false },
-  { href: '/portfolio/journal', label: 'Journal', real: false },
+const FROM_LEDGER = 'Activity, risk and the journal come from your paper ledger. Real accounts show the holdings your broker lists right now.';
+
+/** `paperOnly`: why a real account doesn't have the tab. */
+const TABS: { href: string; label: string; paperOnly?: string }[] = [
+  { href: '/portfolio', label: 'Holdings' },
+  { href: '/portfolio/performance', label: 'Performance',
+    paperOnly: 'Polaris reads your broker live and keeps nothing, so there’s no history to chart.' },
+  { href: '/portfolio/allocation', label: 'Allocation' },
+  { href: '/portfolio/activity', label: 'Activity', paperOnly: FROM_LEDGER },
+  { href: '/portfolio/risk', label: 'Risk', paperOnly: FROM_LEDGER },
+  { href: '/portfolio/journal', label: 'Journal', paperOnly: FROM_LEDGER },
 ];
 
 /** Tabs that keep the selected book (`?p`). Real books only have tabs that read real data. */
@@ -22,7 +27,7 @@ export function PortfolioTabs() {
   const real = selection.mode === 'real';
   return (
     <LinkTabs label="Portfolio sections"
-              tabs={TABS.filter((t) => !real || t.real).map((t) => ({ href: withSelection(t.href), label: t.label }))} />
+              tabs={TABS.filter((t) => !real || !t.paperOnly).map((t) => ({ href: withSelection(t.href), label: t.label }))} />
   );
 }
 
@@ -31,13 +36,13 @@ export function PaperOnlyGuard({ children }: { children: ReactNode }) {
   const pathname = usePathname();
   const { accounts } = usePortfolio();
   const { selection } = usePortfolioSelection();
-  const paperOnly = TABS.some((t) => !t.real && pathname === t.href);
+  const paperOnly = TABS.find((t) => t.href === pathname)?.paperOnly;
   if (!paperOnly || selection.mode !== 'real') return <>{children}</>;
   const paper = accounts.find((a) => a.kind === 'paper');
   return (
     <EmptyState title="This tab covers paper portfolios"
                 action={paper && <ButtonLink href={`${pathname}?p=${paper.id}`} variant="secondary">Switch to {paper.name}</ButtonLink>}>
-      Activity, risk and the journal come from your paper ledger. Real accounts show their synced holdings.
+      {paperOnly}
     </EmptyState>
   );
 }

@@ -5,10 +5,11 @@ import Link from 'next/link';
 import { useState } from 'react';
 import { Panel } from '@/components/PageHeader';
 import { Change } from '@/components/ui/Change';
-import { EmptyState, ErrorState, LoadingBlock } from '@/components/ui/States';
+import { EmptyState, ErrorState, LoadingBlock, StaleNote } from '@/components/ui/States';
 import { Tabs } from '@/components/ui/Tabs';
 import { usePortfolio } from '@/context/PortfolioContext';
-import { formatMoney, formatNumber } from '@/lib/format';
+import { formatDay, formatMoney, formatNumber } from '@/lib/format';
+import { firstMarket } from '@/lib/markets';
 import { useApi } from '@/lib/useApi';
 import type { MoversResponse } from '@/types/movers';
 
@@ -17,11 +18,13 @@ type Side = 'gainers' | 'losers';
 const MARKETS: { id: Market; label: string }[] = [{ id: 'in', label: 'India' }, { id: 'us', label: 'US' }];
 const SIDES: { id: Side; label: string }[] = [{ id: 'gainers', label: 'Gainers' }, { id: 'losers', label: 'Losers' }];
 const ROWS = 6;
+/** A link beside a panel's title: a finger's height to press, without making the heading row taller. */
+export const asideLink = '-my-3 inline-flex min-h-11 items-center text-body-sm text-fg-2 underline-offset-4 hover:text-fg hover:underline';
 
 type Row = { symbol: string; href: string; name?: string; price: number; currency: string; change: number };
 
 /** GET /api/market-overview: a fixed basket of 15 US large caps. */
-type Overview = { all_assets?: { symbol: string; price: number; change: number }[]; error?: string };
+type Overview = { all_assets: { symbol: string; price: number; change: number }[] };
 
 // Only names that actually moved that way: on a red day the "top gainers" of a small basket can all be down.
 const pick = (rows: Row[], side: Side) =>
@@ -31,8 +34,8 @@ const pick = (rows: Row[], side: Side) =>
   ).slice(0, ROWS);
 
 function useMovers(market: Market, side: Side) {
-  const india = useApi<MoversResponse>(market === 'in' ? `/api/movers?scope=allnse&limit=${ROWS}` : null, { refreshMs: 60_000 });
-  const us = useApi<Overview>(market === 'us' ? '/api/market-overview' : null, { refreshMs: 120_000 });
+  const india = useApi<MoversResponse>(market === 'in' ? `/api/movers?scope=allnse&limit=${ROWS}` : null, { refreshMs: 60_000, markets: ['nse'] });
+  const us = useApi<Overview>(market === 'us' ? '/api/market-overview' : null, { refreshMs: 120_000, markets: ['nyse'] });
   if (market === 'in') {
     const d = india.data;
     const rows = d ? [...d.gainers, ...d.losers].map((r): Row => ({
@@ -40,16 +43,13 @@ function useMovers(market: Market, side: Side) {
     })) : [];
     const note = d && (d.partial
       ? `Covers ${formatNumber(d.priced, 0)} of ${formatNumber(d.scanned, 0)} NSE stocks (${d.coverage_pct}%) while prices load.`
-      : `Across ${formatNumber(d.priced, 0)} NSE stocks${d.as_of ? `, as of ${d.as_of}` : ''}.`);
+      : `Across ${formatNumber(d.priced, 0)} NSE stocks${d.as_of ? `, as of ${formatDay(d.as_of)}` : ''}.`);
     return { ...india, rows: pick(rows, side), note, ready: Boolean(d) };
   }
-  const assets = us.data?.all_assets;
-  const rows = (assets ?? []).map((a): Row => ({
+  const rows = (us.data?.all_assets ?? []).map((a): Row => ({
     symbol: a.symbol, href: `/s/${encodeURIComponent(a.symbol)}`, price: a.price, currency: 'USD', change: a.change,
   }));
-  // The API answers 200 with { error } when its provider is rate limited.
-  const error = us.error ?? (us.data && !assets ? new Error(us.data.error ?? 'US movers are unavailable right now.') : null);
-  return { ...us, error, rows: pick(rows, side), note: 'Among 15 large US stocks, not the whole market.', ready: Boolean(assets) };
+  return { ...us, rows: pick(rows, side), note: 'Among 15 large US stocks, not the whole market.', ready: Boolean(us.data) };
 }
 
 /** Today's biggest moves, India or US, up or down (docs/DESIGN.md §9.1). */
@@ -57,12 +57,13 @@ export function TopMovers() {
   const { profile } = usePortfolio();
   const [choice, setChoice] = useState<Market | null>(null);
   const [side, setSide] = useState<Side>('gainers');
-  const market: Market = choice ?? (profile && !profile.markets.includes('india') && profile.markets.includes('us') ? 'us' : 'in');
-  const { rows, note, ready, error, loading, reload } = useMovers(market, side);
+  const market: Market = choice ?? firstMarket(profile?.markets ?? []);
+  const movers = useMovers(market, side);
+  const { rows, note, ready, error, loading, reload } = movers;
 
   return (
     <Panel level={2} id="movers-h" title="Top movers" bodyClassName="flex flex-col gap-4"
-           aside={market === 'in' && <Link href="/markets/movers" className="text-body-sm text-fg-2 underline-offset-4 hover:text-fg hover:underline">All movers</Link>}>
+           aside={market === 'in' && <Link href="/markets/movers" className={asideLink}>All movers</Link>}>
       <Tabs tabs={MARKETS} value={market} onChange={setChoice} label="Market" idPrefix="movers" />
       <div role="tabpanel" id={`movers-panel-${market}`} aria-labelledby={`movers-tab-${market}`} className="flex flex-col gap-3">
         <div role="group" aria-label="Direction" className="flex w-fit overflow-hidden rounded-sm border border-white/15 bg-black/30">
@@ -74,6 +75,7 @@ export function TopMovers() {
           ))}
         </div>
 
+        {ready && <StaleNote state={movers} />}
         {loading && !ready ? <LoadingBlock lines={ROWS} label="Loading movers" />
           : error && !ready ? <ErrorState error={error} title="Couldn't load movers" onRetry={reload} />
           : !rows.length ? (

@@ -1,59 +1,58 @@
 'use client';
 
-import { Ruler } from '@/components/ui/icons';
+import { Panel } from '@/components/PageHeader';
+import { KV } from '@/components/symbol/PlanPanels';
 import type { RulesEvent } from '../../types/agents';
-import { formatMoney, formatNumber } from '../../lib/format';
-import { rawPct } from './deskFormat';
-import { DeskStat } from './DeskAtoms';
+import { formatMoney, formatQuantity, formatShare } from '../../lib/format';
 
 /**
  * What the user's own risk-per-trade setting implies for the computed plan:
  * equity × risk% ÷ per-share risk, capped by cash on a long. Pure arithmetic
  * from the backend, no model; the user decides whether to place anything.
  */
-export default function RulesPanel({ rules, currency }: { rules: RulesEvent; currency: string }) {
+export default function RulesPanel({ rules }: { rules: RulesEvent }) {
+  const base = rules.account_currency;
   const sized = rules.shares !== null;
+  // With no plan or no size there is a reason in the notes, so the rows only say which it is.
+  const size = (text: string) => (sized ? text : 'Not sized');
   return (
-    <div className="glass rounded-xl p-5">
-      <div className="mb-4 flex flex-wrap items-center gap-2 border-b border-line pb-3">
-        <h4 className="flex items-center gap-2 text-sm font-semibold text-fg">
-          <Ruler size={15} className="text-fg-2" /> Your rules
-        </h4>
-        <span className="rounded bg-white/[0.06] px-1.5 py-0.5 text-caption text-fg-3">
-          arithmetic on your risk setting · no AI
-        </span>
-      </div>
+    <Panel title="Your rules" level={2} id="desk-rules-h">
+      <p className="mb-3 text-body-sm text-fg-2">Worked out from your own risk setting, without AI.</p>
 
       <div className="grid grid-cols-1 gap-x-8 md:grid-cols-2">
-        <div>
-          <DeskStat label="Risk per trade (Settings)" value={rules.risk_pct !== null ? rawPct(rules.risk_pct, 2) : 'not set'} />
-          <DeskStat label="Paper book equity" value={rules.equity !== null ? formatMoney(rules.equity, currency, 0) : '–'} />
-          <DeskStat label="Plan side" value={rules.side === 'short' ? 'Short' : rules.side === 'long' ? 'Long' : '–'} />
-          <DeskStat label="Entry / stop" value={rules.entry !== null && rules.stop !== null
-            ? `${formatMoney(rules.entry, currency)} / ${formatMoney(rules.stop, currency)}` : '–'} />
-        </div>
-        <div>
-          <DeskStat label="Shares at your risk" value={sized ? formatNumber(rules.shares, 0) : '–'} />
-          <DeskStat label="At risk if stopped" valueClass={sized ? 'text-down' : undefined}
-                    value={rules.risk_amount !== null ? `−${formatMoney(rules.risk_amount, currency)}` : '–'} />
-          <DeskStat label="Position value" value={rules.position_value !== null ? formatMoney(rules.position_value, currency) : '–'} />
-          <DeskStat label="Share of book after" value={rawPct(rules.pct_of_equity_after)} />
-        </div>
+        <dl>
+          <KV label="Risk per trade (Settings)">{rules.risk_pct !== null ? formatShare(rules.risk_pct, 2) : 'Not set'}</KV>
+          <KV label="Paper portfolio value">{formatMoney(rules.equity, base, 0)}</KV>
+          <KV label="Plan side">{rules.side === 'short' ? 'Short' : rules.side === 'long' ? 'Long' : 'No plan'}</KV>
+          <KV label="Entry / stop">
+            {rules.entry !== null && rules.stop !== null
+              ? `${formatMoney(rules.entry, rules.currency)} / ${formatMoney(rules.stop, rules.currency)}` : 'No plan'}
+          </KV>
+        </dl>
+        <dl>
+          <KV label="Shares at your risk">{size(formatQuantity(rules.shares))}</KV>
+          <KV label="At risk if stopped">
+            <span className={sized ? 'text-down' : undefined}>{size(`−${formatMoney(rules.risk_amount, base)}`)}</span>
+          </KV>
+          <KV label="Position value">{size(formatMoney(rules.position_value, base))}</KV>
+          <KV label="Share of portfolio after">{size(formatShare(rules.pct_of_equity_after))}</KV>
+        </dl>
       </div>
 
       {rules.existing_position && (
-        <p className="mt-3 text-caption text-warn">
-          You already hold {formatNumber(rules.existing_position.shares, 0)} shares
-          ({rawPct(rules.existing_position.pct_of_equity)} of the book). The share above includes them.
+        <p className="mt-3 text-body-sm text-fg-2">
+          You already hold {formatQuantity(rules.existing_position.shares)}
+          {rules.existing_position.pct_of_equity !== null && ` (${formatShare(rules.existing_position.pct_of_equity)} of your paper portfolio)`}.
+          {sized && ' The share above includes them.'}
         </p>
       )}
-      {rules.capped_by_cash && <p className="mt-2 text-caption text-warn">Cash limits this below your risk budget.</p>}
-      {rules.notes.map((n) => <p key={n} className="mt-2 text-caption text-fg-2">{n}</p>)}
+      {rules.capped_by_cash && <p className="mt-2 text-body-sm text-warn">Cash limits this below your risk budget.</p>}
+      {rules.notes.map((n) => <p key={n} className="mt-2 text-body-sm text-fg-2">{n}</p>)}
 
-      <p className="mt-3 border-t border-line pt-2 text-caption text-fg-3">
+      <p className="mt-3 border-t border-line pt-3 text-caption text-fg-3">
         These numbers follow from your settings and the plan formula. Placing a paper order is up to you,
         from the symbol&apos;s Overview.
       </p>
-    </div>
+    </Panel>
   );
 }

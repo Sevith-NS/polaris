@@ -1,5 +1,9 @@
 import 'server-only';
+import { Suspense, type ReactNode } from 'react';
+import { Spinner } from '@/components/ui/Spinner';
 import { publicGet } from '@/lib/server-api';
+import { byTurns } from '@/lib/sky';
+import { LandingSky } from './LandingSky';
 
 /**
  * Real market figures for the landing page, from the API's public snapshot
@@ -15,9 +19,36 @@ type Market = {
   breadth: { universe: string; advancing: number; declining: number; unchanged: number; partial: boolean } | null;
 };
 type Fx = { pair: string; rate: number; change_pct: number | null; source: string; as_of: string | null };
-export type LandingMarkets = { india: Market | null; us: Market | null; fx: Fx | null; generated_at: string };
+export type LandingCompany = {
+  symbol: string; name: string; sector: string | null; industry: string | null; market: 'in' | 'us';
+  currency: string; price: number; change_pct: number; as_of: string | null;
+  /** True when the price couldn't be refreshed. Missing until the API is on a version that sends it. */
+  stale?: boolean;
+};
+export type LandingMarkets = {
+  india: Market | null; us: Market | null; fx: Fx | null; generated_at: string;
+  /** Missing until the API is on a version that sends it. */
+  companies?: LandingCompany[] | null;
+};
 
-export const getLandingMarkets = () => publicGet<LandingMarkets>('/api/public/landing');
+/** Not awaited by the page (see LiveSlot), so the timeout can cover the API's cold start. */
+export const getLandingMarkets = () => publicGet<LandingMarkets>('/api/public/landing', { timeout: 15_000 });
+
+/**
+ * A part of the page that waits for the live figures on its own. The rest of
+ * the page is sent without it, so a slow API never holds back the first paint.
+ */
+export function LiveSlot({ markets, fallback, children }: {
+  markets: Promise<LandingMarkets | null>; fallback: ReactNode; children: (m: LandingMarkets | null) => ReactNode;
+}) {
+  return <Suspense fallback={fallback}><Resolved markets={markets}>{children}</Resolved></Suspense>;
+}
+
+async function Resolved({ markets, children }: {
+  markets: Promise<LandingMarkets | null>; children: (m: LandingMarkets | null) => ReactNode;
+}) {
+  return children(await markets);
+}
 
 const micro = 'text-micro uppercase';
 const num = (v: number, digits = 2) =>
@@ -51,6 +82,20 @@ function Unavailable({ title }: { title: string }) {
     <div className="glass-hero w-full rounded-2xl p-6">
       <p className={`${micro} text-fg`}>{title}</p>
       <p className="mt-4 text-body-sm text-fg-2">Market data is unavailable right now. Nothing is shown in its place.</p>
+    </div>
+  );
+}
+
+/** Holds a card's place at its loaded height, so nothing below moves when the figures arrive. */
+export function CardLoading({ title, className }: { title: string; className: string }) {
+  return (
+    <div className={`glass-hero flex w-full flex-col rounded-2xl p-6 ${className}`}>
+      <p className={`${micro} text-fg`}>{title}</p>
+      <p role="status" className="flex flex-1 flex-col items-center justify-center gap-3 text-caption text-fg-3">
+        <Spinner size={28} />
+        Getting the latest prices
+        <noscript>Turn on JavaScript to see them.</noscript>
+      </p>
     </div>
   );
 }
@@ -107,6 +152,36 @@ export function FxCard({ fx }: { fx: Fx | null }) {
       </p>
       <p className="mt-3 text-caption text-fg-3">{fx.source} · {asOf(fx.as_of)}</p>
     </section>
+  );
+}
+
+// The same in every state, so nothing below moves when the figures arrive or don't.
+const SKY_HEIGHT = 'min-h-[830px] md:min-h-[780px] lg:min-h-[672px]';
+
+/** The day's market as stars, with both markets over them. Nothing is drawn without real prices. */
+export function MarketSky({ data }: { data: LandingMarkets | null }) {
+  if (!data?.companies?.length) return <div className={`flex items-center ${SKY_HEIGHT}`}><Unavailable title="Stars" /></div>;
+  const lines = ([['in', data.india], ['us', data.us]] as const).flatMap(([id, market]) => {
+    const index = market?.indices.find((i) => i.symbol === (id === 'in' ? '^NSEI' : '^GSPC'));
+    return index ? [{ id, name: index.name, move: index.change_pct }] : [];
+  });
+  const newest = data.companies.map((c) => c.as_of ?? '').sort().at(-1);
+  // The markets take turns, so neither of them is on one side of the sky.
+  const companies = byTurns(data.companies).map((c) => ({ ...c, time: asOf(c.as_of) }));
+  return (
+    <LandingSky companies={companies} lines={lines} source="Yahoo Finance" updated={asOf(newest)} className={SKY_HEIGHT}>
+      <ul className="sr-only">{companies.map((c) => <li key={c.symbol}>{c.name} <Change pct={c.change_pct} /></li>)}</ul>
+    </LandingSky>
+  );
+}
+
+export function SkyLoading() {
+  return (
+    <p role="status" className={`flex flex-col items-center justify-center gap-3 text-caption text-fg-3 ${SKY_HEIGHT}`}>
+      <Spinner size={28} />
+      Getting the latest prices
+      <noscript>Turn on JavaScript to see them.</noscript>
+    </p>
   );
 }
 

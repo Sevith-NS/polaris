@@ -55,11 +55,12 @@ export default function NewsIntelPanel({ data }: { data: NewsIntel | Failed | nu
       <div className="flex flex-col gap-1">
         <h2 id="news-intel-h" className="flex items-center gap-3 text-micro uppercase text-fg"><span aria-hidden="true" className="ring-dot text-fg" />News tone</h2>
         <p className="text-body-sm text-fg-2">
-          {data.article_count} stories from {data.distinct_outlets} outlets, newest weighted most.
+          {data.stance === null ? 'No recent headlines were found, so there is no tone to show.'
+            : `${data.article_count} stories from ${data.distinct_outlets} outlets, newest weighted most.`}
         </p>
       </div>
 
-      <div className="flex flex-wrap items-end gap-x-10 gap-y-4 border-y border-line py-4">
+      {data.stance !== null && <div className="flex flex-wrap items-end gap-x-10 gap-y-4 border-y border-line py-4">
         <p className="flex items-baseline gap-2">
           <span className="text-h3 font-bold tabular">{data.rating}</span>
           <span className="text-body-sm text-fg-2">of 100 · {STANCE_WORD[data.stance]}</span>
@@ -75,14 +76,14 @@ export default function NewsIntelPanel({ data }: { data: NewsIntel | Failed | nu
             <span>▲ {bullish} positive</span><span>{neutral} neutral</span><span>▼ {bearish} negative</span>
           </span>
         </div>
-      </div>
+      </div>}
 
       <ul>{shown.map((a, i) => <Story key={`${a.link ?? a.title}-${i}`} a={a} />)}</ul>
 
       {data.articles.length > SHOWN && (
         <button type="button" onClick={() => setExpanded(!expanded)} aria-expanded={expanded}
                 className="min-h-11 self-start text-body-sm text-fg-2 underline underline-offset-4 hover:text-fg">
-          {expanded ? 'Show fewer stories' : `Show all ${data.articles.length} stories`}
+          {expanded ? 'Show fewer stories' : `Show ${data.articles.length} stories`}
         </button>
       )}
 

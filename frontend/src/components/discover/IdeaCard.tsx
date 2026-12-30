@@ -2,8 +2,8 @@ import Link from 'next/link';
 import { Change } from '@/components/ui/Change';
 import { formatMoney } from '@/lib/format';
 import type { DiscoverCard } from '../../types/discover';
-import Sparkline from './Sparkline';
 import { TAG_LABELS } from './tagStyles';
+import { TrendLine } from './TrendLine';
 
 /**
  * One horizon-tagged idea card. Purely descriptive: each tag carries the
@@ -12,7 +12,7 @@ import { TAG_LABELS } from './tagStyles';
 export default function IdeaCard({ card }: { card: DiscoverCard }) {
   return (
     <Link href={`/s/${encodeURIComponent(card.symbol)}`}
-          className="glass flex h-full flex-col gap-3 rounded-2xl p-4 hover:ring-1 hover:ring-white/25">
+          className="well flex h-full flex-col gap-3 rounded-2xl p-4 hover:ring-1 hover:ring-white/25">
       <div className="flex items-start justify-between gap-3">
         <div className="min-w-0">
           <p className="ticker truncate">{card.symbol}</p>
@@ -23,7 +23,7 @@ export default function IdeaCard({ card }: { card: DiscoverCard }) {
           <Change pct={card.change_1d_pct} className="text-table" />
         </div>
       </div>
-      <Sparkline data={card.spark} />
+      <TrendLine closes={card.spark} />
       <ul className="flex flex-col gap-2">
         {card.tags.map((tag) => (
           <li key={tag.id} className="flex flex-col items-start gap-1">

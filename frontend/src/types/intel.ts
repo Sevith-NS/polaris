@@ -27,6 +27,8 @@ export type Technical = {
 
 export type FiscalYear = {
   fiscal_year: string | number;
+  /** What the company reports in, which can differ from what its shares trade in. */
+  currency: string | null;
   revenue: number | null;
   net_income: number | null;
   net_margin: number | null;
@@ -48,7 +50,7 @@ export type Fundamentals = {
     pe_hist_avg: number | null;
     premium_to_own_history_pct: number | null;
     fair_price_at_hist_pe: number | null;
-    eps_basis?: string;
+    eps_basis?: string | null;
     verdict?: string;
   };
   red_flags: Flag[];
@@ -68,9 +70,10 @@ export type NewsArticle = {
   age_days: number;
 };
 
+/** Stance and rating are null when no headlines were found. */
 export type NewsIntel = {
-  stance: Stance;
-  rating: number;
+  stance: Stance | null;
+  rating: number | null;
   confidence: 'high' | 'medium' | 'low';
   article_count: number;
   distinct_outlets: number;
@@ -102,6 +105,8 @@ export type DeepAnalysis = {
   narrative_at: string | null;
   /** Absent on teardowns written before 2026-11-03. */
   narrative_sources?: NarrativeSources | null;
+  /** Why the text, or part of it, is missing. */
+  narrative_note?: string | null;
 };
 
 export type HoldingIntel =

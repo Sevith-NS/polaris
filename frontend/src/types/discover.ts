@@ -13,7 +13,8 @@ export interface HorizonTag {
 export interface UniverseMeta {
   id: string;
   label: string;
-  count: number;
+  /** null while its list hasn't been loaded yet. */
+  count: number | null;
   /** Option group in the picker, such as "US", "India", "Bonds" or "Crypto". */
   group?: string;
   /**
@@ -109,7 +110,7 @@ export interface ScreenMatch {
   currency: string;
   /** Last ~30 closes, oldest first. */
   spark: number[];
-  /** Keyed by ScreenRunResponse.columns[].key; null renders as "–". */
+  /** Keyed by ScreenRunResponse.columns[].key; null renders as "Unavailable". */
   values: Record<string, number | null>;
   /** false when OHLCV confirm data was unavailable (close-only match). */
   volume_confirmed: boolean;

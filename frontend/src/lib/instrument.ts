@@ -1,8 +1,8 @@
 'use client';
 
-import { useEffect, useState } from 'react';
-import { apiGet } from './api';
 import type { Quote } from '@/types/api';
+import { HUNDREDTHS, formatDateTime } from './format';
+import { useApi } from './useApi';
 
 export type AssetClass = 'Equity' | 'Crypto' | 'Currency' | 'Future' | 'Index';
 
@@ -22,27 +22,32 @@ export function describe(symbol: string): { assetClass: AssetClass; exchange: st
   return { assetClass: 'Equity', exchange: SUFFIX_EXCHANGE[suffix] ?? (suffix ? null : 'US'), delay: '15m delayed' };
 }
 
-/** Quotes in minor units (pence, cents) converted to the major currency. */
-export function normalizeQuote(q: Quote | undefined | null): { price: number | null; currency: string } {
+/** Quotes in minor units (pence, cents) converted to the major currency. `currency` is null when the quote names none. */
+export function normalizeQuote(q: Quote | undefined | null): { price: number | null; currency: string | null } {
   const raw = q?.regularMarketPrice;
-  const ccy = q?.currency ?? 'USD';
-  if (typeof raw !== 'number' || !Number.isFinite(raw)) return { price: null, currency: ccy.toUpperCase() };
-  const minor: Record<string, string> = { GBp: 'GBP', GBX: 'GBP', ZAc: 'ZAR', ILA: 'ILS' };
-  return minor[ccy] ? { price: raw / 100, currency: minor[ccy] } : { price: raw, currency: ccy.toUpperCase() };
+  const ccy = q?.currency ?? null;
+  if (ccy === null || typeof raw !== 'number' || !Number.isFinite(raw)) {
+    return { price: typeof raw === 'number' && Number.isFinite(raw) ? raw : null, currency: ccy?.toUpperCase() ?? null };
+  }
+  return HUNDREDTHS[ccy] ? { price: raw / 100, currency: HUNDREDTHS[ccy] } : { price: raw, currency: ccy.toUpperCase() };
 }
 
-/** Units of `to` per one unit of `from`, from a live FX quote. 1 when equal. */
-export function useFxRate(from: string | null, to: string | null): number | null {
-  const pair = from && to && from !== to ? `${from}${to}=X` : null;
-  const [result, setResult] = useState<{ pair: string; rate: number | null } | null>(null);
-  useEffect(() => {
-    if (!pair) return;
-    const controller = new AbortController();
-    apiGet<Quote>(`/api/quote?symbol=${pair}`, controller.signal)
-      .then((q) => setResult({ pair, rate: typeof q.regularMarketPrice === 'number' ? q.regularMarketPrice : null }))
-      .catch((err) => { if ((err as Error).name !== 'AbortError') setResult({ pair, rate: null }); });
-    return () => controller.abort();
-  }, [pair]);
-  if (from && to && from === to) return 1;
-  return pair && result?.pair === pair ? result.rate : null;
+const priceOf = (q: Quote | undefined) => (q?.regularMarketPrice ? q.regularMarketPrice : null);
+
+/** Units of `to` per one unit of `from`, from a live FX quote. 1 when equal, null while loading or when `failed`. */
+export function useFxRate(from: string | null, to: string | null): { rate: number | null; failed: boolean; reload: () => void } {
+  const path = (a: string, b: string) => `/api/quote?symbol=${a}${b}=X`;
+  const direct = useApi<Quote>(from && to && from !== to ? path(from, to) : null);
+  // Yahoo gives four decimals, too few for a small rate such as INR to USD, so that one is read the other way round, as the API does.
+  const small = (priceOf(direct.data) ?? 1) < 0.1;
+  const inverse = useApi<Quote>(from && to && small ? path(to, from) : null);
+  const used = small ? inverse : direct;
+  const found = priceOf(used.data);
+  const rate = from && from === to ? 1 : found && small ? 1 / found : found;
+  return { rate, failed: rate === null && !used.loading && Boolean(from && to), reload: used.reload };
+}
+
+/** When a price last traded, for a note beside one that is old. Null when the source didn't say. */
+export function priceTime(q: Quote): string | null {
+  return q.regularMarketTime ? formatDateTime(new Date(q.regularMarketTime * 1000).toISOString()) : null;
 }

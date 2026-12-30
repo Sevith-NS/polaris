@@ -5,7 +5,7 @@ import { AlertTriangle } from '@/components/ui/icons';
 import { scoreColor } from './deskFormat';
 import { tint } from '../../lib/theme';
 
-/** The small mono caps used for every field label across the desk panels. */
+/** The small grey line used for every field label across the desk panels. */
 export function MicroLabel({ children, className }: { children: React.ReactNode; className?: string }) {
   return (
     <div className={clsx('text-caption text-fg-3', className)}>
@@ -37,7 +37,6 @@ export function ScoreBar({ score, height = 6 }: { score: number; height?: number
   );
 }
 
-
 /** A tinted panel keyed to an accent, matching the AI Deep Dive treatment. */
 export function TintPanel({
   color, children, className,
@@ -59,21 +58,14 @@ export function TintPanel({
  */
 export function SeatError({ message }: { message: string }) {
   return (
-    <div className="flex items-start gap-2 rounded-lg border border-warn/25 bg-warn/[0.06] p-2.5">
+    <div className="flex items-start gap-2 rounded-xl border border-warn/25 bg-warn/[0.06] p-3">
       <AlertTriangle size={13} className="mt-0.5 shrink-0 text-warn" />
-      <p className="text-caption leading-relaxed text-fg-2">{message}</p>
+      <p className="text-body-sm text-fg-2">{message}</p>
     </div>
   );
 }
 
-/** Label / value row matching the Terminal's StatRow. */
-export function DeskStat({
-  label, value, valueClass, title,
-}: { label: string; value: React.ReactNode; valueClass?: string; title?: string }) {
-  return (
-    <div className="flex items-baseline justify-between gap-3 py-1" title={title}>
-      <span className="text-caption text-fg-3">{label}</span>
-      <span className={clsx('text-[13px] font-medium tabular text-fg', valueClass)}>{value}</span>
-    </div>
-  );
+/** Why part of a seat's text is missing. */
+export function SeatNote({ note }: { note?: string }) {
+  return note ? <p className="mt-3 text-caption text-fg-3">{note}</p> : null;
 }

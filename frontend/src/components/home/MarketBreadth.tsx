@@ -3,11 +3,12 @@
 import { useState } from 'react';
 import { Panel } from '@/components/PageHeader';
 import { Change } from '@/components/ui/Change';
-import { ErrorState, LoadingBlock } from '@/components/ui/States';
+import { ErrorState, LoadingBlock, StaleNote } from '@/components/ui/States';
 import { Tabs } from '@/components/ui/Tabs';
 import { usePortfolio } from '@/context/PortfolioContext';
 import { formatNumber } from '@/lib/format';
-import type { ApiState } from '@/lib/useApi';
+import { firstMarket } from '@/lib/markets';
+import { useApi } from '@/lib/useApi';
 import type { MarketPulse } from '@/types/api';
 
 type Market = 'in' | 'us';
@@ -42,12 +43,12 @@ function SectorTable({ pulse }: { pulse: MarketPulse }) {
   const max = Math.max(...pulse.sectors.map((s) => Math.abs(s.change_pct)), 0.01);
   return (
     <table className="w-full text-table">
-      <caption className="sr-only">{pulse.label} sectors by today&apos;s change</caption>
+      <caption className="sr-only">{pulse.label} sectors by the day&apos;s change</caption>
       <thead>
         <tr className="border-b border-white/10 text-left text-caption text-fg-3">
           <th scope="col" className="py-2 font-normal">Sector</th>
           <th scope="col" className="w-2/5 py-2 font-normal"><span className="sr-only">Relative move</span></th>
-          <th scope="col" className="py-2 text-right font-normal">Today</th>
+          <th scope="col" className="py-2 text-right font-normal">Day</th>
         </tr>
       </thead>
       <tbody>
@@ -68,23 +69,24 @@ function SectorTable({ pulse }: { pulse: MarketPulse }) {
   );
 }
 
-/** Market breadth and sector heat for India or the US (docs/DESIGN.md §9.1). The pulses
- *  come from Home, shared with IndicesStrip, so switching market needs no new request. */
-export function MarketBreadth({ pulses }: { pulses: Record<Market, ApiState<MarketPulse>> }) {
+/** How wide the day's move is and which sectors led it, for India or the US (docs/DESIGN.md §9.4). */
+export function MarketBreadth() {
   const { profile } = usePortfolio();
   const [choice, setChoice] = useState<Market | null>(null);
   // Until the person picks, lead with the market they trade.
-  const market: Market = choice ?? (profile && !profile.markets.includes('india') && profile.markets.includes('us') ? 'us' : 'in');
-  const { data, error, loading, reload } = pulses[market];
+  const market: Market = choice ?? firstMarket(profile?.markets ?? []);
+  const pulse = useApi<MarketPulse>(`/api/markets/pulse?market=${market}`, { refreshMs: 60_000, markets: [market === 'in' ? 'nse' : 'nyse'] });
+  const { data, error, loading, reload } = pulse;
 
   return (
-    <Panel level={2} id="breadth-h" title="Market breadth" bodyClassName="flex flex-col gap-4">
+    <Panel level={2} id="breadth-h" title="How the whole market moved" bodyClassName="flex flex-col gap-4">
       <Tabs tabs={MARKETS} value={market} onChange={setChoice} label="Market" idPrefix="breadth" />
       <div role="tabpanel" id={`breadth-panel-${market}`} aria-labelledby={`breadth-tab-${market}`} className="flex flex-col gap-5">
-        {loading && !data ? <LoadingBlock lines={5} label="Loading market breadth" />
-          : error && !data ? <ErrorState error={error} title="Couldn't load market breadth" onRetry={reload} />
+        {loading && !data ? <LoadingBlock lines={5} label="Loading how the market moved" />
+          : error && !data ? <ErrorState error={error} title="Couldn't load how the market moved" onRetry={reload} />
           : data && (
             <>
+              <StaleNote state={pulse} />
               <BreadthBar b={data.breadth} />
               <SectorTable pulse={data} />
               {data.missing.length > 0 && (

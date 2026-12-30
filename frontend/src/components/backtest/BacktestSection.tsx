@@ -6,7 +6,7 @@ import { ChevronDown } from '@/components/ui/icons';
 import { Spinner } from '@/components/ui/Spinner';
 import type { BacktestResult, StrategyInfo } from '../../types/backtest';
 import {
-  BACKTEST_INTERVALS, BacktestRequest, fetchStrategies, runBacktest,
+  BACKTEST_INTERVALS, BacktestRequest, fetchStrategies, runBacktest, strategyLabel,
 } from '../../lib/backtest';
 import { formatNumber } from '../../lib/format';
 import { Button } from '../ui/Button';
@@ -91,7 +91,7 @@ function Disclosure({ id, open, onToggle, children }: {
       aria-expanded={open}
       aria-controls={id}
       onClick={onToggle}
-      className="flex min-h-11 items-center gap-1.5 text-body-sm text-fg-2 transition-colors hover:text-fg"
+      className="flex min-h-11 items-center gap-1.5 text-left text-body-sm text-fg-2 transition-colors hover:text-fg"
     >
       {children}
       <ChevronDown size={14} aria-hidden="true" className={clsx('transition-transform duration-fast', open && 'rotate-180')} />
@@ -109,7 +109,7 @@ function Disclosure({ id, open, onToggle, children }: {
  * charting site's strategy tester will show you for the same idea.
  */
 export default function BacktestSection({ symbol, currency }: {
-  symbol: string; currency: string;
+  symbol: string; currency: string | null;
 }) {
   const [strategies, setStrategies] = useState<StrategyInfo[]>([]);
   const [strategyName, setStrategyName] = useState('ema_cross');
@@ -232,7 +232,7 @@ export default function BacktestSection({ symbol, currency }: {
       <div className="glass rounded-xl p-5">
         <div className="flex flex-wrap items-start justify-between gap-4">
           <div className="min-w-0">
-            <h3 className="text-h4 text-fg">Backtest</h3>
+            <h2 className="text-h4 text-fg">Backtest</h2>
             <p className="mt-1 max-w-prose text-body-sm text-fg-2">
               Test a strategy on every bar Yahoo has for {symbol}. Signals form at a bar&apos;s close and
               fill at the next open, costs are charged both ways, and when one bar hits both a stop and a
@@ -261,7 +261,7 @@ export default function BacktestSection({ symbol, currency }: {
                 // `fast=10` onto something with no `fast` at all.
                 setParams({});
               }}
-              options={strategies.map((s) => ({ value: s.name, label: s.name }))}
+              options={strategies.map((s) => ({ value: s.name, label: strategyLabel(s.name) }))}
             />
           </Field>
 
@@ -280,8 +280,8 @@ export default function BacktestSection({ symbol, currency }: {
                        options={RANGES.map((r) => ({ id: r.id, label: r.label }))} />
           </Field>
 
-          <Field label="Out-of-sample hold-out" hint="Fit nothing to the tail, then look once">
-            <Segmented label="Out-of-sample hold-out" options={HOLD_OUT}
+          <Field label="Out-of-sample test" hint="Keeps the last part of the history apart, to see whether the rules still work there">
+            <Segmented label="Out-of-sample test" options={HOLD_OUT}
                        value={oosFrac === null ? 'off' : String(oosFrac)}
                        onChange={(id) => setOosFrac(id === 'off' ? null : Number(id))} />
           </Field>
@@ -310,13 +310,13 @@ export default function BacktestSection({ symbol, currency }: {
               <NumberField label="Capital" value={capital} step={1000}
                            onChange={(v) => setCapital(v ?? 100_000)} placeholder="100000" />
               <NumberField
-                label="Commission (bps/side)" value={commission} step="any"
+                label="Commission (bps each way)" value={commission} step="any"
                 onChange={setCommission}
                 placeholder={ownCosts ? String(strategy?.costs.commission_bps) : '3'}
                 hint={ownCosts ? "the strategy's own" : undefined}
               />
               <NumberField
-                label="Slippage (bps/side)" value={slippage} step="any" onChange={setSlippage}
+                label="Slippage (bps each way)" value={slippage} step="any" onChange={setSlippage}
                 placeholder={ownCosts ? String(strategy?.costs.slippage_bps) : '2'}
               />
               <NumberField label="Size (% of equity)" value={sizePct} step="any"
@@ -326,6 +326,9 @@ export default function BacktestSection({ symbol, currency }: {
               <NumberField label="Trailing stop %" value={trailPct} step="any" onChange={setTrailPct} />
               <NumberField label="ATR stop (×)" value={atrStop} step="any" onChange={setAtrStop}
                            hint="overrides stop loss %" />
+              <p className="text-caption text-fg-3 sm:col-span-2 lg:col-span-4">
+                100 bps is 1%. Both costs are charged when a trade opens and again when it closes.
+              </p>
               <div className="flex flex-wrap gap-x-6 sm:col-span-2 lg:col-span-4">
                 <label className="inline-flex min-h-11 items-center gap-2 text-body-sm text-fg-2">
                   <input type="checkbox" checked={allowShort} className="h-4 w-4 accent-fg-2"
@@ -346,7 +349,7 @@ export default function BacktestSection({ symbol, currency }: {
         {strategy && strategy.params.length > 0 && (
           <div>
             <Disclosure id="bt-params" open={showParams} onToggle={() => setShowParams((v) => !v)}>
-              {strategy.name} parameters ({strategy.params.length})
+              {strategyLabel(strategy.name)} parameters ({strategy.params.length})
             </Disclosure>
             {showParams && (
               <div id="bt-params" className="mt-2 grid grid-cols-2 gap-4 rounded-xl well p-4 sm:grid-cols-3 lg:grid-cols-4">
@@ -370,7 +373,7 @@ export default function BacktestSection({ symbol, currency }: {
                   </div>
                 ))}
                 <p className="col-span-2 text-caption text-fg-3 sm:col-span-3 lg:col-span-4">
-                  Blank uses the default shown. Booleans take 1 or 0.
+                  Leave a box empty to use the default shown. For on or off, enter 1 or 0.
                 </p>
               </div>
             )}
@@ -393,8 +396,8 @@ export default function BacktestSection({ symbol, currency }: {
         {result && !running && (
           <p className="mt-4 border-t border-line pt-3 text-caption text-fg-3">
             {formatNumber(result.bars, 0)} bars · {result.summary.n_trades} trades ·{' '}
-            {result.config.commission_bps as number} + {result.config.slippage_bps as number} bps
-            per side · simulated in {formatNumber(result.elapsed_ms / 1000, 1)} s
+            costs of {result.config.commission_bps as number} + {result.config.slippage_bps as number} bps
+            each way · simulated in {formatNumber(result.elapsed_ms / 1000, 1)} s
           </p>
         )}
       </div>
@@ -413,8 +416,8 @@ export default function BacktestSection({ symbol, currency }: {
             <div className="space-y-4">
               {result.oos
                 ? <OosPanel oos={result.oos} />
-                : <p className="text-[12px] text-fg-3">
-                    Turn the out-of-sample hold-out on and run again to see the split.
+                : <p className="text-caption text-fg-3">
+                    Choose an out-of-sample test and run again to see the split.
                   </p>}
               {result.monte_carlo && <MonteCarloPanel mc={result.monte_carlo} />}
             </div>

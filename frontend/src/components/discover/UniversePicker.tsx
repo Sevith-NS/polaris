@@ -41,13 +41,13 @@ export default function UniversePicker({
       value: u.id,
       group,
       disabled: u.available === false,
-      label: u.available === false ? `${u.label} (unavailable)` : u.count > 0 ? `${u.label} (${u.count})` : u.label,
+      label: u.available === false ? `${u.label} (unavailable)` : u.count ? `${u.label} (${u.count})` : u.label,
     })));
   }, [universes]);
 
   return (
     <div className="flex w-full items-center gap-3 sm:w-auto">
-      <label htmlFor={id} className="shrink-0 text-body-sm text-fg-2">Universe</label>
+      <label htmlFor={id} className="shrink-0 text-body-sm text-fg-2">List</label>
       <Select id={id} value={value} onChange={onChange} options={options} className="sm:w-64" />
     </div>
   );

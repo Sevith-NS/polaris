@@ -1,7 +1,7 @@
 'use client';
 
 import clsx from 'clsx';
-import { useEffect, useRef, type ReactNode } from 'react';
+import { useEffect, useId, useRef, type ReactNode } from 'react';
 import { X } from './icons';
 
 /**
@@ -13,6 +13,7 @@ export function Dialog({ open, onClose, title, children, className }: {
   open: boolean; onClose: () => void; title: string; children: ReactNode; className?: string;
 }) {
   const ref = useRef<HTMLDialogElement>(null);
+  const titleId = useId();
 
   useEffect(() => {
     const el = ref.current;
@@ -26,7 +27,7 @@ export function Dialog({ open, onClose, title, children, className }: {
       ref={ref}
       onClose={onClose}
       onClick={(e) => { if (e.target === ref.current) onClose(); }}
-      aria-labelledby="dialog-title"
+      aria-labelledby={titleId}
       className={clsx(
         // overflow-hidden: the body scrolls; the dialog's UA overflow:auto drew 1px scrollbars.
         'glass-2 m-0 mt-auto w-full max-w-none overflow-hidden rounded-t-2xl p-0 text-fg backdrop:bg-black/60 backdrop:backdrop-blur-sm sm:rounded-2xl',
@@ -37,7 +38,7 @@ export function Dialog({ open, onClose, title, children, className }: {
       {open && (
         <div className="flex max-h-[85dvh] flex-col">
           <div className="flex items-center justify-between gap-4 border-b border-white/10 px-5 py-3">
-            <h2 id="dialog-title" className="text-body font-medium">{title}</h2>
+            <h2 id={titleId} className="text-body font-medium">{title}</h2>
             <button type="button" aria-label="Close" onClick={onClose}
                     className="grid min-h-11 min-w-11 place-items-center text-fg-2 hover:text-fg">
               <X />

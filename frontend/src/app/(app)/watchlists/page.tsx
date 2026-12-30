@@ -3,9 +3,10 @@
 import clsx from 'clsx';
 import { usePathname, useRouter, useSearchParams } from 'next/navigation';
 import { Suspense, useEffect, useRef, useState, type FormEvent } from 'react';
-import { AddSymbol } from '@/components/home/Watchlist';
+import { AddSymbol } from '@/components/watchlists/AddSymbol';
 import { PageHeader } from '@/components/PageHeader';
 import { BrokerWatchlists } from '@/components/watchlists/BrokerWatchlists';
+import { listQuery } from '@/components/watchlists/order';
 import { WatchlistTable } from '@/components/watchlists/WatchlistTable';
 import { Button } from '@/components/ui/Button';
 import { Dialog } from '@/components/ui/Dialog';
@@ -14,14 +15,14 @@ import { Select } from '@/components/ui/Select';
 import { EmptyState, ErrorState, LoadingBlock } from '@/components/ui/States';
 import { useToast } from '@/components/ui/Toast';
 import { apiDelete, apiPatch, apiPost, errorMessage } from '@/lib/api';
-import { useApi } from '@/lib/useApi';
-import { addToWatchlist, removeFromWatchlist } from '@/lib/watchlist';
+import { deleteLater } from '@/lib/deletes';
+import { refresh } from '@/lib/useApi';
+import { addToWatchlist, removeFromWatchlist, useWatchlists } from '@/lib/watchlist';
 import type { Watchlist } from '@/types/api';
 
 // Mirrors the API (routers/watchlists.py).
 const MAX_LISTS = 20;
 const MAX_NAME = 40;
-const UNDO_MS = 10_000;
 
 /** Create (no `list`) or rename (`list`) dialog. `onSaved` gets the list id. */
 function NameDialog({ open, list, onClose, onSaved }: {
@@ -83,13 +84,13 @@ function WatchlistsPage() {
   const router = useRouter();
   const pathname = usePathname();
   const toast = useToast();
-  const { data, error, loading, reload } = useApi<{ watchlists: Watchlist[] }>('/api/watchlists');
+  const state = useWatchlists();
+  const { data, error, loading, reload } = state;
   const [dialog, setDialog] = useState<{ open: boolean; list?: Watchlist }>({ open: false });
-  const [hidden, setHidden] = useState<string[]>([]);
 
-  const lists = (data?.watchlists ?? []).filter((w) => !hidden.includes(w.id));
+  const lists = data?.watchlists ?? [];
   const list = lists.find((w) => w.id === params.get('list')) ?? lists[0];
-  const select = (id: string) => router.replace(`${pathname}?list=${id}`, { scroll: false });
+  const select = (id: string | null) => router.replace(`${pathname}${listQuery(window.location.search, id)}`, { scroll: false });
   const full = lists.length >= MAX_LISTS;
 
   const removeSymbol = async (symbol: string) => {
@@ -105,23 +106,16 @@ function WatchlistsPage() {
     }
   };
 
-  // Delete waits out the Undo window: the list is hidden now and the DELETE
-  // goes out when the toast would close. Undo just cancels, keeping the id,
-  // order and symbols. If the tab closes first, the list survives (fails safe).
+  // Undo keeps the list's order and symbols.
   const deleteList = () => {
     if (!list) return;
-    const gone = list;
-    setHidden((h) => [...h, gone.id]);
-    router.replace(pathname, { scroll: false });
-    const unhide = () => setHidden((h) => h.filter((id) => id !== gone.id));
-    const timer = window.setTimeout(() => {
-      apiDelete(`/api/watchlists/${gone.id}`)
-        .catch((err) => toast.show({ message: errorMessage(err), tone: 'error' }))
-        .finally(() => { unhide(); reload(); });
-    }, UNDO_MS);
-    toast.show({
-      message: `Deleted ${gone.name}`, durationMs: UNDO_MS,
-      action: { label: 'Undo', onClick: () => { window.clearTimeout(timer); unhide(); select(gone.id); } },
+    const { id, name } = list;
+    select(null);
+    deleteLater(toast, {
+      id,
+      message: `Deleted ${name}`,
+      send: () => apiDelete(`/api/watchlists/${id}`).finally(() => { void refresh('/api/watchlists', true); }),
+      undone: () => { if (window.location.pathname === pathname) select(id); }, // Undo is still there on the next page
     });
   };
 
@@ -134,9 +128,9 @@ function WatchlistsPage() {
 
   return (
     <div className="flex flex-col gap-6">
-      <PageHeader level={1} title="Watchlists" className="mb-2" actions={data && lists.length > 0 ? newButton : undefined} />
+      <PageHeader level={1} title="Watchlists" actions={data && lists.length > 0 ? newButton : undefined} />
 
-      {loading && !data ? <LoadingBlock lines={5} label="Loading watchlists" />
+      {loading && !data ? <LoadingBlock lines={20} label="Loading watchlists" />
         : error && !data ? <ErrorState error={error} title="Couldn't load your watchlists" onRetry={reload} />
         : !list ? (
           <EmptyState title="No watchlists yet" className="glass rounded-2xl p-6"
@@ -183,7 +177,7 @@ function WatchlistsPage() {
               <AddSymbol listId={list.id} have={list.symbols} />
 
               {list.symbols.length ? (
-                <WatchlistTable key={list.id} name={list.name} symbols={list.symbols} onRemove={removeSymbol} />
+                <WatchlistTable key={list.id} name={list.name} symbols={list.symbols} list={state} onRemove={removeSymbol} />
               ) : (
                 <EmptyState title={`${list.name} is empty`}>
                   Search above to add symbols. Prices refresh every minute while this page is open.
@@ -202,5 +196,5 @@ function WatchlistsPage() {
 }
 
 export default function Watchlists() {
-  return <Suspense fallback={<LoadingBlock lines={5} label="Loading watchlists" />}><WatchlistsPage /></Suspense>;
+  return <Suspense fallback={<LoadingBlock lines={20} label="Loading watchlists" />}><WatchlistsPage /></Suspense>;
 }

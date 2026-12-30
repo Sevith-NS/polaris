@@ -1,6 +1,6 @@
 'use client';
 
-import { useEffect, useState, useSyncExternalStore } from 'react';
+import { useEffect, useState, useSyncExternalStore, type RefObject } from 'react';
 
 const noopSubscribe = () => () => {};
 
@@ -20,6 +20,30 @@ export function useMediaQuery(query: string, serverValue = false): boolean {
     () => window.matchMedia(query).matches,
     () => serverValue,
   );
+}
+
+/** An element's width, kept in sync. `before` is what the server draws with, and 0 means nothing is drawn until it's known. */
+export function useWidth(ref: RefObject<HTMLElement | null>, before = 0): number {
+  const [width, setWidth] = useState(before);
+  useEffect(() => {
+    if (!ref.current) return;
+    const watch = new ResizeObserver(([entry]) => { if (entry.contentRect.width) setWidth(Math.round(entry.contentRect.width)); });
+    watch.observe(ref.current);
+    return () => watch.disconnect();
+  }, [ref]);
+  return width;
+}
+
+/** An element's height, kept in sync. 0 until it's known. */
+export function useHeight(ref: RefObject<HTMLElement | null>): number {
+  const [height, setHeight] = useState(0);
+  useEffect(() => {
+    if (!ref.current) return;
+    const watch = new ResizeObserver(([entry]) => setHeight(Math.round(entry.borderBoxSize[0].blockSize)));
+    watch.observe(ref.current);
+    return () => watch.disconnect();
+  }, [ref]);
+  return height;
 }
 
 /** The current time, ticking every `intervalMs`. Null until hydrated, so server and client agree. */
@@ -43,10 +67,11 @@ export function useNow(intervalMs = 60_000): Date | null {
  */
 let storageUser: string | null = null;
 
-/** Called by <UserStorage> while rendering, so children read the right namespace. */
-export function setStorageUser(userId: string) {
+/** Called by <UserStorage> while rendering, so children read the right namespace. Null on a page open to everyone, for a visitor. */
+export function setStorageUser(userId: string | null) {
   if (typeof window !== 'undefined') storageUser = userId;
 }
+export const getStorageUser = () => storageUser;
 
 const PREFIX = 'flint:u:';
 const scoped = (key: string) => (storageUser ? `${PREFIX}${storageUser}:${key}` : null);

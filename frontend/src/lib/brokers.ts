@@ -1,5 +1,5 @@
-import { apiPost } from '@/lib/api';
-import type { BrokerKeep, BrokerName } from '@/types/api';
+import { ApiError, apiPost, errorMessage } from '@/lib/api';
+import type { BrokerField, BrokerKeep, BrokerName } from '@/types/api';
 
 // Mirrors the API (flint_api/brokers).
 export const BROKER_LABEL: Record<BrokerName, string> = {
@@ -31,6 +31,21 @@ export const CALLBACK_PARAMS: Record<BrokerName, string[]> = {
   binance: [],
 };
 
+/**
+ * What a broker's login sent back, from the address's fragment (proxy.ts moves
+ * it there). Null when the user cancelled or the broker left its values out.
+ */
+export function callbackLogin(broker: BrokerName, hash: string): { state?: string; params: Record<string, string> } | null {
+  const sent = new URLSearchParams(hash.replace(/^#/, ''));
+  const params = Object.fromEntries(CALLBACK_PARAMS[broker]
+    .map((k) => [k, sent.get(k)] as const).filter((e): e is readonly [string, string] => Boolean(e[1])));
+  // Zerodha also reports the outcome; the others just omit the values on cancel.
+  const refused = sent.get('status') === 'cancelled' || sent.get('status') === 'error';
+  if (refused || !params[CALLBACK_PARAMS[broker][0]]) return null;
+  const state = sent.get('state');
+  return { ...(state ? { state } : {}), params };
+}
+
 /** Only brokers with a login page have a callback route. */
 export const isBroker = (b: string | undefined): b is BrokerName =>
   Boolean(b && b in BROKER_LABEL && CALLBACK_PARAMS[b as BrokerName].length);
@@ -38,6 +53,20 @@ export const isBroker = (b: string | undefined): b is BrokerName =>
 /** Where the broker must send users back to, as registered in its developer console. */
 export const callbackUrl = (broker: BrokerName) =>
   `${window.location.origin}/settings/brokers/callback${broker === 'zerodha' ? '' : `/${broker}`}`;
+
+/**
+ * What to say when connecting is refused, and which part of the form that is
+ * about: a field, 'until' for the custom date, or null when it is none of them.
+ */
+export function refusal(err: unknown, fields: BrokerField[]): { message: string; field: string | null } {
+  const message = errorMessage(err);
+  const unread = err instanceof ApiError ? err.fields.map((path) => path.split('.').pop()) : [];
+  const wrong = fields.find((f) => unread.includes(f.name));
+  if (wrong) return { message: `${wrong.label} doesn’t look right. Copy it again, then connect.`, field: wrong.name };
+  if (message.startsWith('Pick a date')) return { message, field: 'until' };
+  const said = message.toLowerCase();
+  return { message, field: fields.find((f) => said.includes(f.label.toLowerCase()))?.name ?? null };
+}
 
 const CHANNEL = 'polaris-brokers';
 

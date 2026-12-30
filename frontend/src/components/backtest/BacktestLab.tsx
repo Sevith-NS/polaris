@@ -3,17 +3,25 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
 import clsx from 'clsx';
 import { FlaskConical, Footprints, Play, Square } from '@/components/ui/icons';
+import { ScrollX } from '@/components/ui/ScrollX';
 import { Spinner } from '@/components/ui/Spinner';
 import type {
   Fold, OptimizeEvent, StrategyInfo, SweepRow, WalkForwardEvent, Curve, Verdict,
 } from '../../types/backtest';
 import {
   BacktestRequest, streamOptimize, streamWalkForward,
-  num, pct, ratio, shortDate, signedPct, toneFor,
+  dateRange, num, pct, ratio, signedPct, toneFor,
 } from '../../lib/backtest';
+import { Segmented } from '../ui/Segmented';
+import { Blank } from '../intel/Blank';
 import { MicroLabel } from '../agents/DeskAtoms';
 import { VerdictBanner } from './RobustnessPanels';
 import EquityChart from './EquityChart';
+
+const FOLDS = [3, 4, 5, 6, 8].map((n) => ({ id: String(n), label: String(n) }));
+
+/** A table cell: "None" when nothing traded (the server sends 0), empty when the figure isn't known. */
+const cell = (v: number | null, text: string, trades = 1) => (trades === 0 ? 'None' : v === null ? <Blank /> : text);
 
 interface Sweep { on: boolean; min: number; max: number; step: number }
 
@@ -49,7 +57,7 @@ function ProgressBar({ done, total, label }: { done: number; total: number; labe
     <div>
       <div className="mb-1 flex justify-between text-caption text-fg-3">
         <span className="flex items-center gap-2"><Spinner size={16} />{label}</span>
-        <span className="tabular">{done.toLocaleString()} / {total.toLocaleString()}</span>
+        <span className="tabular">{num(done, 0)} / {num(total, 0)}</span>
       </div>
       <div className="h-1.5 overflow-hidden bg-white/[0.06]">
         <div
@@ -98,6 +106,8 @@ export default function BacktestLab({ base, strategy }: {
   const [optRows, setOptRows] = useState<SweepRow[]>([]);
   const [optKeys, setOptKeys] = useState<string[]>([]);
   const [optVerdict, setOptVerdict] = useState<Verdict | null>(null);
+  /** The last sweep hit its time limit, so its rows are only part of the grid and its verdict comes first. */
+  const [optPartial, setOptPartial] = useState(false);
 
   // Walk-forward
   const [wfRunning, setWfRunning] = useState(false);
@@ -129,14 +139,14 @@ export default function BacktestLab({ base, strategy }: {
     abortRef.current?.abort();
     const controller = new AbortController();
     abortRef.current = controller;
-    setOptRunning(true); setError(''); setOptRows([]); setOptVerdict(null);
+    setOptRunning(true); setError(''); setOptRows([]); setOptVerdict(null); setOptPartial(false);
     setOptProgress({ done: 0, total: combos });
     try {
       await streamOptimize({ ...base, grid }, (ev: OptimizeEvent) => {
         if (ev.type === 'start') setOptProgress({ done: 0, total: ev.combinations });
         else if (ev.type === 'progress') setOptProgress({ done: ev.done, total: ev.total });
         else if (ev.type === 'done') {
-          setOptRows(ev.rows); setOptKeys(ev.keys); setOptVerdict(ev.verdict);
+          setOptRows(ev.rows); setOptKeys(ev.keys); setOptVerdict(ev.verdict); setOptPartial(ev.partial);
         } else if (ev.type === 'error') setError(ev.message);
       }, controller.signal);
     } catch (e) {
@@ -181,11 +191,11 @@ export default function BacktestLab({ base, strategy }: {
       {/* ---- Grid builder ---- */}
       <div className="rounded-xl well p-4">
         <div className="mb-3 flex flex-wrap items-center justify-between gap-2 border-b border-line pb-2">
-          <h4 className="flex items-center gap-1.5 text-caption text-fg-3">
+          <h3 className="flex items-center gap-1.5 text-caption text-fg-3">
             <FlaskConical size={12} /> Parameter grid
-          </h4>
+          </h3>
           <span className={clsx('text-caption tabular', combos > 2000 ? 'text-down' : 'text-fg-3')}>
-            {armed ? `${combos.toLocaleString()} combinations` : 'nothing selected'}
+            {armed ? `${num(combos, 0)} combinations` : 'nothing selected'}
             {combos > 2000 && ', over the 2,000 cap'}
           </span>
         </div>
@@ -202,7 +212,7 @@ export default function BacktestLab({ base, strategy }: {
                   s.on ? 'border-fg-2/30 bg-fg-2/[0.04]' : 'border-line',
                 )}
               >
-                <label className="flex cursor-pointer items-center gap-2">
+                <label className="flex min-h-11 cursor-pointer items-center gap-2 lg:min-h-0">
                   <input
                     type="checkbox"
                     checked={s.on}
@@ -220,11 +230,12 @@ export default function BacktestLab({ base, strategy }: {
                         <MicroLabel className="mb-0.5">{field}</MicroLabel>
                         <input
                           type="number"
+                          aria-label={`${p.name} ${field}`}
                           value={s[field]}
                           disabled={busy}
                           step={p.type === 'int' ? 1 : 'any'}
                           onChange={(e) => setSweep(p.name, { [field]: Number(e.target.value) })}
-                          className="min-h-8 w-full rounded border border-white/15 bg-black/30 px-1.5 text-caption tabular text-fg focus:border-fg-2/50"
+                          className="min-h-11 w-full rounded border border-white/15 bg-black/30 px-1.5 text-body tabular text-fg focus:border-fg-2/50 lg:min-h-8 lg:text-caption"
                         />
                       </div>
                     ))}
@@ -240,7 +251,7 @@ export default function BacktestLab({ base, strategy }: {
             <button
               type="button"
               onClick={stop}
-              className="flex min-h-10 items-center gap-2 rounded-sm border border-white/25 bg-black/30 px-3 text-xs font-semibold text-fg-2 transition-colors hover:text-fg"
+              className="flex min-h-11 items-center gap-2 rounded-sm border border-white/25 bg-black/30 px-3 text-caption font-semibold text-fg-2 transition-colors hover:text-fg lg:min-h-10"
             >
               <Square size={13} /> Stop
             </button>
@@ -250,7 +261,7 @@ export default function BacktestLab({ base, strategy }: {
                 type="button"
                 onClick={runOptimize}
                 disabled={!armed || combos > 2000}
-                className="flex min-h-10 items-center gap-2 rounded-lg border border-fg-2/30 bg-fg-2/5 px-3 text-xs font-semibold text-fg-2 transition-colors hover:bg-fg-2/10 disabled:cursor-not-allowed disabled:opacity-40"
+                className="flex min-h-11 items-center gap-2 rounded-lg border border-fg-2/30 bg-fg-2/5 px-3 text-caption font-semibold text-fg-2 transition-colors hover:bg-fg-2/10 disabled:cursor-not-allowed disabled:opacity-40 lg:min-h-10"
               >
                 <Play size={13} /> Sweep parameters
               </button>
@@ -258,34 +269,24 @@ export default function BacktestLab({ base, strategy }: {
                 type="button"
                 onClick={runWalkForward}
                 disabled={!armed || combos > 2000}
-                className="flex min-h-10 items-center gap-2 rounded-lg border border-fg-2/30 bg-fg-2/5 px-3 text-xs font-semibold text-fg-2 transition-colors hover:bg-fg-2/10 disabled:cursor-not-allowed disabled:opacity-40"
-                title="Re-optimise on a rolling window and trade the window after it"
+                className="flex min-h-11 items-center gap-2 rounded-lg border border-fg-2/30 bg-fg-2/5 px-3 text-caption font-semibold text-fg-2 transition-colors hover:bg-fg-2/10 disabled:cursor-not-allowed disabled:opacity-40 lg:min-h-10"
               >
                 <Footprints size={13} /> Walk forward
               </button>
-              <div className="flex items-center gap-1.5">
-                <MicroLabel>folds</MicroLabel>
-                <div className="flex overflow-hidden rounded-sm border border-white/15 bg-black/30">
-                  {[3, 4, 5, 6, 8].map((f) => (
-                    <button
-                      key={f}
-                      type="button"
-                      onClick={() => setFoldCount(f)}
-                      className={clsx(
-                        'min-h-8 px-2 text-caption tabular transition-colors',
-                        foldCount === f ? 'bg-fg text-ink-0'
-                          : 'text-fg-3 hover:text-fg-2',
-                      )}
-                    >
-                      {f}
-                    </button>
-                  ))}
-                </div>
+              <div className="flex flex-wrap items-center gap-x-3 gap-y-1.5">
+                <span aria-hidden="true" className="text-caption text-fg-3">Folds</span>
+                <Segmented label="Folds" options={FOLDS} value={String(foldCount)} onChange={(id) => setFoldCount(Number(id))} />
               </div>
             </>
           )}
         </div>
 
+        {!busy && (
+          <p className="mt-3 max-w-prose text-caption text-fg-3">
+            A sweep tries every combination. Walk forward picks the best settings on one stretch of history and
+            trades them on the next, once for each fold.
+          </p>
+        )}
         {optRunning && (
           <div className="mt-3">
             <ProgressBar done={optProgress.done} total={optProgress.total} label="Sweeping" />
@@ -301,7 +302,7 @@ export default function BacktestLab({ base, strategy }: {
           </div>
         )}
         {error && (
-          <p className="mt-3 rounded-lg border border-down/25 bg-down/[0.06] p-2 text-caption text-down">
+          <p role="alert" className="mt-3 rounded-lg border border-down/25 bg-down/[0.06] p-2 text-caption text-down">
             {error}
           </p>
         )}
@@ -310,21 +311,22 @@ export default function BacktestLab({ base, strategy }: {
       {/* ---- Sweep results ---- */}
       {optRows.length > 0 && (
         <div className="rounded-xl well p-4">
-          <h4 className="mb-2 flex flex-wrap items-center gap-2 border-b border-line pb-2 text-caption text-fg-3">
+          <h3 className="mb-2 flex flex-wrap items-center gap-2 border-b border-line pb-2 text-caption text-fg-3">
             <FlaskConical size={12} /> Top parameters by Sharpe
-            <span className="normal-case tracking-normal text-fg-3/70">
+            <span className="normal-case tracking-normal text-fg-3">
               {optRows.length} usable of {optProgress.total}
             </span>
-          </h4>
-          <div className="overflow-x-auto">
+          </h3>
+          {optVerdict && optPartial && <div className="mb-3"><VerdictBanner verdict={optVerdict} /></div>}
+          <ScrollX label="Best settings">
             <table className="w-full min-w-[560px] text-caption tabular">
               <thead>
                 <tr className="border-b border-line text-left text-caption text-fg-3">
                   {optKeys.map((k) => <th key={k} className="py-1.5 pr-2 text-right font-normal">{k}</th>)}
                   <th className="py-1.5 pr-2 text-right font-normal">Sharpe</th>
-                  <th className="py-1.5 pr-2 text-right font-normal">CAGR</th>
-                  <th className="py-1.5 pr-2 text-right font-normal">Max DD</th>
-                  <th className="py-1.5 pr-2 text-right font-normal">PF</th>
+                  <th className="py-1.5 pr-2 text-right font-normal">Return a year</th>
+                  <th className="py-1.5 pr-2 text-right font-normal">Worst drop</th>
+                  <th className="py-1.5 pr-2 text-right font-normal">Profit factor</th>
                   <th className="py-1.5 pr-2 text-right font-normal">Trades</th>
                   <th className="py-1.5 text-right font-normal">Exposure</th>
                 </tr>
@@ -334,54 +336,56 @@ export default function BacktestLab({ base, strategy }: {
                   <tr
                     key={i}
                     className={clsx('border-b border-line/50',
-                                    i === 0 && 'bg-fg-2/[0.05]')}
+                                    i === 0 && !optPartial && 'bg-fg-2/[0.05]')}
                   >
                     {optKeys.map((k) => (
                       <td key={k} className="py-1.5 pr-2 text-right text-fg-2">
                         {r.params[k]}
                       </td>
                     ))}
-                    <td className="py-1.5 pr-2 text-right font-semibold text-fg">{num(r.sharpe)}</td>
-                    <td className={clsx('py-1.5 pr-2 text-right', toneFor(r.cagr))}>{signedPct(r.cagr, 1)}</td>
-                    <td className="py-1.5 pr-2 text-right text-down">{pct(r.max_dd, 1)}</td>
-                    <td className="py-1.5 pr-2 text-right text-fg-2">{ratio(r.profit_factor)}</td>
+                    <td className="py-1.5 pr-2 text-right font-semibold text-fg">{cell(r.sharpe, num(r.sharpe), r.trades)}</td>
+                    <td className={clsx('py-1.5 pr-2 text-right', toneFor(r.cagr))}>{cell(r.cagr, signedPct(r.cagr, 1))}</td>
+                    <td className="py-1.5 pr-2 text-right text-down">{cell(r.max_dd, pct(r.max_dd, 1))}</td>
+                    <td className="py-1.5 pr-2 text-right text-fg-2">{r.trades ? ratio(r.profit_factor) : 'None'}</td>
                     <td className="py-1.5 pr-2 text-right text-fg-3">{r.trades}</td>
-                    <td className="py-1.5 text-right text-fg-3">{pct(r.exposure, 0)}</td>
+                    <td className="py-1.5 text-right text-fg-3">{cell(r.exposure, pct(r.exposure, 0))}</td>
                   </tr>
                 ))}
               </tbody>
             </table>
-          </div>
-          {optVerdict && <div className="mt-3"><VerdictBanner verdict={optVerdict} /></div>}
+          </ScrollX>
+          {optVerdict && !optPartial && <div className="mt-3"><VerdictBanner verdict={optVerdict} /></div>}
         </div>
       )}
 
       {/* ---- Walk-forward ---- */}
       {(folds.length > 0 || wfDone) && (
         <div className="rounded-xl well p-4">
-          <h4 className="mb-2 flex flex-wrap items-center gap-2 border-b border-line pb-2 text-caption text-fg-3">
+          <h3 className="mb-2 flex flex-wrap items-center gap-2 border-b border-line pb-2 text-caption text-fg-3">
             <Footprints size={12} /> Walk-forward
-            {wfDone && (
-              <span className="normal-case tracking-normal text-fg-3/70">
-                efficiency {pct(wfDone.efficiency, 0)} · stitched CAGR{' '}
+            {wfDone && !wfDone.partial && (
+              <span className="normal-case tracking-normal text-fg-3">
+                {wfDone.efficiency === null ? 'the training stretches made no profit to compare with'
+                  : `earned ${pct(wfDone.efficiency, 0)} of the training return`} · joined up, a year{' '}
                 <span className={toneFor(wfDone.stitched_summary?.cagr)}>
                   {signedPct(wfDone.stitched_summary?.cagr)}
                 </span>
               </span>
             )}
-          </h4>
+          </h3>
+          {wfDone?.partial && <div className="mb-3"><VerdictBanner verdict={wfDone.verdict} /></div>}
 
-          <div className="overflow-x-auto">
+          <ScrollX label="Walk-forward results">
             <table className="w-full min-w-[640px] text-caption tabular">
               <thead>
                 <tr className="border-b border-line text-left text-caption text-fg-3">
                   <th className="py-1.5 pr-2 font-normal">Fold</th>
                   <th className="py-1.5 pr-2 font-normal">Chosen on training</th>
-                  <th className="py-1.5 pr-2 text-right font-normal">IS Sharpe</th>
-                  <th className="py-1.5 pr-2 font-normal">Traded</th>
-                  <th className="py-1.5 pr-2 text-right font-normal">OOS CAGR</th>
-                  <th className="py-1.5 pr-2 text-right font-normal">OOS Sharpe</th>
-                  <th className="py-1.5 text-right font-normal">OOS Max DD</th>
+                  <th className="py-1.5 pr-2 text-right font-normal">Training Sharpe</th>
+                  <th className="py-1.5 pr-2 font-normal">Then traded</th>
+                  <th className="py-1.5 pr-2 text-right font-normal">Return a year</th>
+                  <th className="py-1.5 pr-2 text-right font-normal">Sharpe</th>
+                  <th className="py-1.5 text-right font-normal">Worst drop</th>
                 </tr>
               </thead>
               <tbody>
@@ -391,20 +395,20 @@ export default function BacktestLab({ base, strategy }: {
                     <td className="py-1.5 pr-2 text-caption text-fg-2">
                       {Object.entries(f.params).map(([k, v]) => `${k}=${v}`).join(' ')}
                     </td>
-                    <td className="py-1.5 pr-2 text-right text-fg-2">{num(f.in_sample.sharpe)}</td>
+                    <td className="py-1.5 pr-2 text-right text-fg-2">{cell(f.in_sample.sharpe, num(f.in_sample.sharpe))}</td>
                     <td className="py-1.5 pr-2 text-caption text-fg-3">
-                      {shortDate(f.out_of_sample.start)} → {shortDate(f.out_of_sample.end)}
+                      {dateRange(f.out_of_sample.start, f.out_of_sample.end)}
                     </td>
                     <td className={clsx('py-1.5 pr-2 text-right font-semibold', toneFor(f.out_of_sample.cagr))}>
-                      {signedPct(f.out_of_sample.cagr, 1)}
+                      {cell(f.out_of_sample.cagr, signedPct(f.out_of_sample.cagr, 1))}
                     </td>
-                    <td className="py-1.5 pr-2 text-right text-fg-2">{num(f.out_of_sample.sharpe)}</td>
-                    <td className="py-1.5 text-right text-down">{pct(f.out_of_sample.max_dd, 1)}</td>
+                    <td className="py-1.5 pr-2 text-right text-fg-2">{cell(f.out_of_sample.sharpe, num(f.out_of_sample.sharpe), f.out_of_sample.trades)}</td>
+                    <td className="py-1.5 text-right text-down">{cell(f.out_of_sample.max_dd, pct(f.out_of_sample.max_dd, 1))}</td>
                   </tr>
                 ))}
               </tbody>
             </table>
-          </div>
+          </ScrollX>
 
           {wfDone && (
             <>
@@ -420,7 +424,7 @@ export default function BacktestLab({ base, strategy }: {
                   showBuyHold={false}
                 />
               </div>
-              <div className="mt-3"><VerdictBanner verdict={wfDone.verdict} /></div>
+              {!wfDone.partial && <div className="mt-3"><VerdictBanner verdict={wfDone.verdict} /></div>}
             </>
           )}
         </div>

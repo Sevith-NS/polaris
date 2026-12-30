@@ -1,0 +1,5 @@
+# For a deploy from this computer. Vercel's own builds come from GitHub, which never has these.
+src/paid*
+.data/
+.env*
+!.env.example

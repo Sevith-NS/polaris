@@ -27,9 +27,3 @@ export const STAGE_LABELS: Record<DeskStage, string> = {
 };
 
 export const STAGE_ORDER: DeskStage[] = ['gather', 'analysts', 'debate', 'summary'];
-
-/** Unsigned percentage — sizes and shares of a book, where a "+" would be noise. */
-export const rawPct = (value: number | null | undefined, digits = 1) =>
-  value === null || value === undefined || Number.isNaN(value)
-    ? '–'
-    : `${value.toFixed(digits)}%`;

@@ -1,11 +1,22 @@
 'use client';
 
 import { useCallback, useEffect, useState } from 'react';
-import clsx from 'clsx';
-import { History, Trash2, RefreshCw, WifiOff, Target } from '@/components/ui/icons';
+import { Panel } from '@/components/PageHeader';
+import { Button } from '@/components/ui/Button';
+import { Segmented } from '@/components/ui/Segmented';
+import { Trash2, RefreshCw } from '@/components/ui/icons';
 import type { JournalEntry } from '../../types/agents';
 import { deleteJournalEntry, fetchJournal, restoreJournalEntry } from '../../lib/agentsDesk';
+import { EmptyState, ErrorState, LoadingBlock, StaleNote } from '@/components/ui/States';
 import { useToast } from '@/components/ui/Toast';
+import { errorMessage } from '@/lib/api';
+import { focusHeading } from '@/lib/focus';
+import { formatDay } from '@/lib/format';
+
+const HEADING = 'desk-notes-h';
+const deleteId = (entry: JournalEntry) => `note-delete-${entry.id}`;
+
+export const focusDeskNotes = () => focusHeading(HEADING);
 
 function Row({ entry, onDelete }: { entry: JournalEntry; onDelete: (id: string) => void }) {
   // Notes written before the desk rebuild only have the old thesis.
@@ -13,21 +24,23 @@ function Row({ entry, onDelete }: { entry: JournalEntry; onDelete: (id: string) 
   return (
     <div className="flex flex-col gap-2 border-t border-line py-3 first:border-t-0 sm:flex-row sm:items-start sm:gap-4">
       <div className="flex min-w-0 shrink-0 flex-col sm:w-36">
-        <span className="ticker text-[13px] font-semibold text-fg">{entry.symbol}</span>
-        <span className="text-caption text-fg-3">{entry.date}</span>
+        <span className="ticker text-body-sm font-medium text-fg">{entry.symbol}</span>
+        <span className="text-caption text-fg-3">{formatDay(entry.date)}</span>
       </div>
 
       <div className="min-w-0 flex-1">
-        {text && <p className="line-clamp-3 text-[12px] leading-relaxed text-fg-2">{text}</p>}
+        {text && <p className="line-clamp-3 text-body-sm text-fg-2">{text}</p>}
         {entry.what_to_watch && entry.what_to_watch.length > 0 && (
-          <p className="mt-1 text-caption text-fg-3">Watching: {entry.what_to_watch.join(' · ')}</p>
+          <p className="mt-1 text-caption text-fg-3"><span className="text-fg-2">To watch</span> {entry.what_to_watch.join(' · ')}</p>
         )}
       </div>
 
       <button
+        id={deleteId(entry)}
         onClick={() => onDelete(entry.id)}
-        aria-label={`Delete the ${entry.date} note on ${entry.symbol}`}
-        className="mt-0.5 shrink-0 self-start rounded p-1 text-fg-3 transition-colors hover:text-down"
+        aria-label={`Delete the ${formatDay(entry.date)} note on ${entry.symbol}`}
+        // 44px to press, 20px in the layout.
+        className="-m-3 -mt-2.5 grid min-h-11 min-w-11 shrink-0 place-items-center self-start rounded text-fg-3 transition-colors hover:text-down"
       >
         <Trash2 size={13} />
       </button>
@@ -43,20 +56,22 @@ function Row({ entry, onDelete }: { entry: JournalEntry; onDelete: (id: string) 
 export default function DeskNotes({
   symbol, refreshKey,
 }: { symbol?: string; refreshKey?: number }) {
-  const [entries, setEntries] = useState<JournalEntry[]>([]);
+  const [entries, setEntries] = useState<JournalEntry[]>();
+  const [updatedAt, setUpdatedAt] = useState<number | null>(null);
   const [scope, setScope] = useState<'symbol' | 'all'>(symbol ? 'symbol' : 'all');
   const [loading, setLoading] = useState(true);
-  const [error, setError] = useState('');
+  const [error, setError] = useState<unknown>(null);
   const toast = useToast();
 
   const load = useCallback(async () => {
     setLoading(true);
-    setError('');
     try {
       const data = await fetchJournal(scope === 'symbol' ? symbol : undefined);
       setEntries(data.entries);
+      setUpdatedAt(Date.now());
+      setError(null);
     } catch (e) {
-      setError(e instanceof Error ? e.message : 'Desk notes are unavailable.');
+      setError(e);
     } finally {
       setLoading(false);
     }
@@ -68,75 +83,64 @@ export default function DeskNotes({
     return () => window.clearTimeout(id);
   }, [load, refreshKey]);
 
+  const show = (option: 'symbol' | 'all') => {
+    if (option === scope) return;
+    setScope(option);
+    setEntries(undefined); // the other list's notes
+  };
+
   const handleDelete = async (id: string) => {
-    setEntries((prev) => prev.filter((e) => e.id !== id));
+    if (!entries) return;
+    const at = entries.findIndex((e) => e.id === id);
+    // The pressed button goes with its note, and keyboard focus with it, so focus moves on first.
+    const near = entries[at + 1] ?? entries[at - 1];
+    if (near) document.getElementById(deleteId(near))?.focus();
+    else focusDeskNotes();
+    setEntries((prev) => prev?.filter((e) => e.id !== id));
     try {
       await deleteJournalEntry(id);
       load();
       toast.show({
         message: 'Note deleted',
-        action: { label: 'Undo', onClick: () => { void restoreJournalEntry(id).then(load); } },
+        action: {
+          label: 'Undo',
+          onClick: () => { restoreJournalEntry(id).then(load, (e) => toast.show({ message: errorMessage(e), tone: 'error' })); },
+        },
       });
     } catch (e) {
-      setError(e instanceof Error ? e.message : 'Could not delete that note.');
+      // A reload in the meantime may have brought the note back already.
+      setEntries((prev) => prev && (prev.some((e) => e.id === id) ? prev : [...prev.slice(0, at), entries[at], ...prev.slice(at)]));
+      toast.show({ message: errorMessage(e), tone: 'error' });
     }
   };
 
   return (
-    <div className="glass rounded-xl p-5">
-      <div className="mb-4 flex flex-wrap items-center justify-between gap-3 border-b border-line pb-3">
-        <h4 className="flex items-center gap-2 text-sm font-semibold text-fg">
-          <History size={15} className="text-fg-2" /> Desk notes
-          <span className="rounded bg-white/[0.06] px-1.5 py-0.5 text-caption text-fg-3">
-            one per run · kept for you
-          </span>
-        </h4>
-        <div className="flex items-center gap-2">
-          {symbol && (
-            <div className="flex overflow-hidden rounded-sm border border-white/15 bg-black/30">
-              {(['symbol', 'all'] as const).map((option) => (
-                <button
-                  key={option}
-                  onClick={() => setScope(option)}
-                  className={clsx(
-                    'px-2.5 py-1 text-caption transition-colors',
-                    scope === option ? 'bg-line text-fg' : 'text-fg-3 hover:text-fg-2',
-                  )}
-                >
-                  {option === 'symbol' ? symbol : 'All'}
-                </button>
-              ))}
-            </div>
-          )}
-          <button
-            onClick={load}
-            disabled={loading}
-            aria-label="Reload desk notes"
-            className="rounded-sm border border-white/25 bg-black/30 px-2 py-1.5 text-fg-3 transition-colors hover:text-fg disabled:opacity-50"
-          >
-            <RefreshCw size={13} />
-          </button>
-        </div>
-      </div>
-
-      {error && (
-        <div className="flex items-center gap-2 text-[12px] text-fg-2">
-          <WifiOff size={14} className="shrink-0 text-warn" /> {error}
-        </div>
+    <Panel title="Desk notes" level={2} id={HEADING}
+           aside={
+             <Button variant="ghost" size="sm" className="min-w-11 lg:min-w-8" loading={loading} onClick={() => void load()} aria-label="Reload desk notes">
+               {!loading && <RefreshCw size={16} />}
+             </Button>
+           }>
+      <p className="mb-4 text-body-sm text-fg-2">Each desk run leaves one note here, kept for you.</p>
+      {symbol && (
+        <Segmented label="Which notes" className="mb-3" value={scope} onChange={show}
+                   options={[{ id: 'symbol', label: symbol }, { id: 'all', label: 'All' }]} />
       )}
 
-      {!error && entries.length === 0 && !loading && (
-        <p className="flex items-center gap-2 text-[12px] text-fg-3">
-          <Target size={13} />
-          No notes yet. Each desk run keeps one here with its summary and what it said to watch.
-        </p>
+      <StaleNote state={{ data: entries, error, loading, updatedAt, reload: () => void load() }} what="notes" className="mb-3" />
+      {!entries && (error
+        ? <ErrorState error={error} title="Couldn't load your desk notes" onRetry={() => void load()} />
+        : <LoadingBlock lines={3} label="Loading desk notes" />)}
+
+      {entries?.length === 0 && (
+        <EmptyState title="No notes yet">A note holds the run&apos;s summary and what it said to watch.</EmptyState>
       )}
 
-      {entries.length > 0 && (
+      {entries && entries.length > 0 && (
         <div>
           {entries.map((entry) => <Row key={entry.id} entry={entry} onDelete={handleDelete} />)}
         </div>
       )}
-    </div>
+    </Panel>
   );
 }

@@ -3,7 +3,7 @@
 import clsx from 'clsx';
 import Link from 'next/link';
 import { Change } from '@/components/ui/Change';
-import { Skeleton } from '@/components/ui/States';
+import { Skeleton, StaleNote } from '@/components/ui/States';
 import { formatNumber, timeAgo } from '@/lib/format';
 import { useApi, type ApiState } from '@/lib/useApi';
 import type { FxQuote, MarketPulse } from '@/types/api';
@@ -47,6 +47,11 @@ function Tile({ label, href, value, pct, open, grouping, note }: {
   );
 }
 
+/** As tall as a finished tile: a line for the label, one for the number and one for the change. */
+function Loading() {
+  return <li className={tileClass}><Skeleton className="h-4 w-20" /><Skeleton className="h-7 w-28" /><Skeleton className="h-4 w-16" /></li>;
+}
+
 function Missing({ label }: { label: string }) {
   return (
     <li className={tileClass}>
@@ -59,7 +64,8 @@ function Missing({ label }: { label: string }) {
 /** India and US headline indices plus USD/INR, with session state. Delayed data, labelled.
  *  The pulses come from Home, which shares them with MarketBreadth (one request per market). */
 export function IndicesStrip({ pulses }: { pulses: Record<'in' | 'us', ApiState<MarketPulse>> }) {
-  const fx = useApi<FxQuote>('/api/fx?pair=USDINR', { refreshMs: REFRESH_MS });
+  const fx = useApi<FxQuote>('/api/fx?pair=USDINR', { refreshMs: REFRESH_MS, markets: ['nse', 'nyse'] });
+  const late = [pulses.in, pulses.us, fx].find((s) => s.error && s.data);
   const updated = [pulses.in.data?.computed_at, pulses.us.data?.computed_at].filter(Boolean).sort()[0];
 
   return (
@@ -68,17 +74,18 @@ export function IndicesStrip({ pulses }: { pulses: Record<'in' | 'us', ApiState<
       <ul className="-mx-4 flex snap-x gap-3 overflow-x-auto px-4 pb-1 [scrollbar-width:none] md:mx-0 md:px-0">
         {TILES.map((t) => {
           const p = pulses[t.market];
-          if (p.loading && !p.data) return <li key={t.symbol} className={tileClass}><Skeleton className="h-4 w-20" /><Skeleton className="h-6 w-28" /></li>;
+          if (p.loading && !p.data) return <Loading key={t.symbol} />;
           const row = p.data?.indices.find((r) => r.symbol === t.symbol);
           if (!row) return <Missing key={t.symbol} label={t.label} />;
           return <Tile key={t.symbol} label={t.label} href={`/s/${encodeURIComponent(t.symbol)}`} value={row.price}
                        pct={row.change_pct} open={p.data?.session.state === 'open'}
                        grouping={t.market === 'in' ? 'INR' : 'USD'} />;
         })}
-        {fx.loading && !fx.data ? <li className={tileClass}><Skeleton className="h-4 w-20" /><Skeleton className="h-6 w-28" /></li>
+        {fx.loading && !fx.data ? <Loading />
           : fx.data ? <Tile label="USD/INR" href="/s/USDINR%3DX" value={fx.data.rate} pct={null} grouping="INR" note="INR per USD" />
           : <Missing label="USD/INR" />}
       </ul>
+      {late && <StaleNote state={late} />}
       <p className="text-caption text-fg-3">
         Delayed data from Yahoo Finance{updated ? `, updated ${timeAgo(updated)}` : ''}. Session state uses regular hours and doesn&apos;t know about holidays.
         {fx.data?.stale && ' The USD/INR rate is out of date.'}

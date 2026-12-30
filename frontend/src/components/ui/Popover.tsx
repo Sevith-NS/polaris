@@ -61,13 +61,17 @@ export function useAnchoredPosition(open: boolean, anchor: RefObject<HTMLElement
  * The shared layer under Popover and Menu: portalled to <body> (a glass
  * parent's backdrop-filter would otherwise trap `position: fixed`), anchored,
  * and closed by Escape (focus returns to the anchor) or a press outside.
+ * An anchor inside a <dialog> passes that `dialog`: a modal one blocks
+ * everything outside it, and its glass would clip the panel, so the panel goes
+ * into the dialog and up into the browser's top layer.
  */
-export function Floating({ open, onClose, anchorRef, placement, autoFocus = false, className, children, ...rest }: {
-  open: boolean; onClose: () => void; anchorRef: RefObject<HTMLElement | null>; placement?: Placement;
+export function Floating({ open, onClose, anchorRef, dialog, placement, autoFocus = false, className, children, ...rest }: {
+  open: boolean; onClose: () => void; anchorRef: RefObject<HTMLElement | null>; dialog?: HTMLElement | null; placement?: Placement;
   /** Focus the panel itself on open (Popover). A Menu focuses its first item instead. */
   autoFocus?: boolean; className?: string; children: ReactNode;
 } & Omit<HTMLAttributes<HTMLDivElement>, 'className' | 'children'>) {
   const ref = useRef<HTMLDivElement>(null);
+  useLayoutEffect(() => { if (open && dialog) ref.current?.showPopover(); }, [open, dialog]); // before it is measured
   useAnchoredPosition(open, anchorRef, ref, placement);
 
   useEffect(() => { if (open && autoFocus) ref.current?.focus({ preventScroll: true }); }, [open, autoFocus]);
@@ -93,11 +97,11 @@ export function Floating({ open, onClose, anchorRef, placement, autoFocus = fals
 
   if (!open) return null;
   return createPortal(
-    <div ref={ref} {...rest} style={{ position: 'fixed', top: 0, left: 0 }}
-         className={clsx('popover glass-2 shadow-overlay z-50 rounded-lg', className)}>
+    <div ref={ref} {...rest} popover={dialog ? 'manual' : undefined} style={{ position: 'fixed', inset: '0 auto auto 0' }}
+         className={clsx('popover glass-2 shadow-overlay z-50 rounded-lg', dialog && 'm-0 overflow-visible text-fg', className)}>
       {children}
     </div>,
-    document.body,
+    dialog ?? document.body,
   );
 }
 

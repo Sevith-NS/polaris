@@ -16,7 +16,8 @@ export function PortfolioSwitcher() {
   const real = accounts.filter((a) => a.kind === 'real');
   const paper = accounts.filter((a) => a.kind === 'paper');
   if (selection.mode === 'none' || accounts.length < 2) {
-    return selection.mode === 'none' ? null : <ModeBadge mode={selection.mode} />;
+    // As tall as the picker, also while accounts load, so the numbers below stay put on a phone.
+    return <div className="flex h-11 items-center">{selection.mode !== 'none' && <ModeBadge mode={selection.mode} />}</div>;
   }
 
   return (

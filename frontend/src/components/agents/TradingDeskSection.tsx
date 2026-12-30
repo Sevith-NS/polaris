@@ -1,20 +1,23 @@
 'use client';
 
 import { useCallback, useEffect, useRef, useState } from 'react';
-import {
-  Building2, Play, Square, WifiOff, Timer, BookOpen, Shuffle,
-} from '@/components/ui/icons';
+import { flushSync } from 'react-dom';
+import { Panel } from '@/components/PageHeader';
+import { Button } from '@/components/ui/Button';
+import { Play, Square, WifiOff } from '@/components/ui/icons';
 import type {
   AnalystEvent, ContextEvent, DebateEvent, DeskEvent, DeskStage, RulesEvent, SummaryEvent,
 } from '../../types/agents';
-import { streamDesk, DeskRateLimited } from '../../lib/agentsDesk';
+import { streamDesk } from '../../lib/agentsDesk';
+import { errorMessage } from '../../lib/api';
 import { usePortfolio } from '../../context/PortfolioContext';
-import { formatMoney } from '../../lib/format';
+import { formatDateTime, formatDuration, formatMoney, formatQuantity, formatSigned } from '../../lib/format';
+import { deskPortfolio } from '../../lib/positions';
 import AnalystCards from './AnalystCards';
 import DebateTranscript from './DebateTranscript';
 import SummaryPanel, { SummaryPending } from './SummaryPanel';
 import RulesPanel from './RulesPanel';
-import DeskNotes from './DeskNotes';
+import DeskNotes, { focusDeskNotes } from './DeskNotes';
 import DeskProgress from './DeskProgress';
 
 interface DeskState {
@@ -47,9 +50,7 @@ const EMPTY: DeskState = {
  * own risk setting implies. Streamed turn by turn. It explains; it never tells
  * you what to do. See backend/agents_desk.py.
  */
-export default function TradingDeskSection({
-  symbol, currency,
-}: { symbol: string; currency: string }) {
+export default function TradingDeskSection({ symbol }: { symbol: string }) {
   const [state, setState] = useState<DeskState>(EMPTY);
   const [running, setRunning] = useState(false);
   const [error, setError] = useState('');
@@ -57,7 +58,7 @@ export default function TradingDeskSection({
   const [showNotes, setShowNotes] = useState(false);
   const abortRef = useRef<AbortController | null>(null);
 
-  const { balance, positions, account } = usePortfolio();
+  const { book } = usePortfolio();
 
   // A run is tied to the symbol it was opened on — switching tickers has to
   // clear it, or a later event would land in the wrong stock's transcript.
@@ -119,14 +120,10 @@ export default function TradingDeskSection({
     setError('');
     setRunning(true);
     try {
-      await streamDesk({ symbol, portfolio: { balance, positions } }, apply, controller.signal);
+      await streamDesk({ symbol, portfolio: book ? deskPortfolio(book, symbol) : undefined }, apply, controller.signal);
     } catch (e) {
       if ((e as Error)?.name === 'AbortError') return; // user stopped it, or the symbol changed
-      setError(
-        e instanceof DeskRateLimited || e instanceof Error
-          ? e.message
-          : 'The research desk could not be reached.',
-      );
+      setError(errorMessage(e));
     } finally {
       if (!controller.signal.aborted) setRunning(false);
     }
@@ -142,43 +139,27 @@ export default function TradingDeskSection({
   const started = Boolean(context) || running;
 
   return (
-    <div className="space-y-5">
+    <div className="flex flex-col gap-4">
       {/* ---- Header and controls ---- */}
-      <div className="glass rounded-xl p-5">
+      <Panel title="Research desk" level={2} id="desk-h">
         <div className="flex flex-wrap items-start justify-between gap-4">
-          <div className="min-w-0">
-            <h3 className="flex flex-wrap items-center gap-2 text-sm font-semibold text-fg">
-              <Building2 size={15} className="text-fg-2" /> Research desk
-              <span className="rounded bg-white/[0.06] px-1.5 py-0.5 text-caption text-fg-3">
-                analysts · debate · summary · your rules
-              </span>
-            </h3>
-            <p className="mt-1.5 max-w-2xl text-xs leading-relaxed text-fg-2">
-              Four analysts read {symbol} separately. The case for strength opens and the case for
-              caution answers it, then a balanced summary explains the data and how the plan&apos;s levels
-              were computed. &ldquo;Your rules&rdquo; then works out what your own risk setting implies.
-              Every figure comes from this platform&apos;s engines. The desk explains. It never tells you
-              what to do.
-            </p>
-          </div>
+          <p className="max-w-2xl text-body-sm text-fg-2">
+            Four analysts read {symbol} separately. The case for strength opens and the case for
+            caution answers it, then a balanced summary explains the data and how the plan&apos;s levels
+            were computed. &ldquo;Your rules&rdquo; then works out what your own risk setting implies.
+            Polaris looks for the AI&apos;s figures in the data it was given, and cuts a sentence when
+            its figure isn&apos;t there. Small whole numbers aren&apos;t checked, and the scores are the
+            AI&apos;s own reading. The desk explains. It never tells you what to do.
+          </p>
 
-          <div className="flex flex-wrap items-center gap-3">
-            {running ? (
-              <button
-                onClick={stop}
-                className="flex min-h-11 items-center gap-2 rounded-sm border border-white/25 bg-black/30 px-4 text-xs font-semibold text-fg-2 transition-colors hover:text-fg"
-              >
-                <Square size={13} /> Stop
-              </button>
-            ) : (
-              <button
-                onClick={run}
-                className="flex min-h-11 items-center gap-2 rounded-lg border border-fg-2/30 bg-fg-2/5 px-4 text-xs font-semibold text-fg-2 transition-colors hover:bg-fg-2/10"
-              >
-                <Play size={13} /> {started ? 'Run again' : `Run the desk on ${symbol}`}
-              </button>
-            )}
-          </div>
+          {running ? (
+            <Button variant="secondary" onClick={stop}><Square size={14} /> Stop</Button>
+          ) : (
+            <Button variant={started ? 'secondary' : 'primary'} onClick={run}>
+              <Play size={14} /> {/* A saved run's text stays the same all day, so only the numbers around it can change. */}
+              {context?.saved_run ? 'Update price and rules' : started ? 'Run again' : `Run the desk on ${symbol}`}
+            </Button>
+          )}
         </div>
 
         {/* ---- Live context strip ---- */}
@@ -190,63 +171,61 @@ export default function TradingDeskSection({
             </span>
             {context.quant && (
               <span>
-                factor composite{' '}
-                <span className="font-semibold tabular text-fg-2">
-                  {context.quant.composite_score > 0 ? '+' : ''}{context.quant.composite_score.toFixed(2)}
+                Factor composite{' '}
+                <span className="tabular text-fg-2">
+                  {formatSigned(context.quant.composite_score)}
                 </span>
               </span>
             )}
             <span>
-              book{' '}
+              Paper portfolio{' '}
               <span className="tabular text-fg-2">
-                {context.portfolio.has_book
-                  ? formatMoney(context.portfolio.total_equity, account?.currency, 0)
-                  : 'not connected'}
+                {!context.portfolio.has_book ? 'empty'
+                  : context.portfolio.total_equity === null ? 'Unavailable'
+                  : formatMoney(context.portfolio.total_equity, context.portfolio.account_currency, 0)}
               </span>
             </span>
             {context.portfolio.existing_position && (
-              <span className="text-warn">
-                already holding {context.portfolio.existing_position.shares} shares
+              <span>
+                Already holding {formatQuantity(context.portfolio.existing_position.shares)}
               </span>
             )}
             {state.elapsedMs !== null && (
-              <span className="flex items-center gap-1">
-                <Timer size={11} /> {(state.elapsedMs / 1000).toFixed(1)}s
-              </span>
+              <span>Took <span className="tabular text-fg-2">{formatDuration(state.elapsedMs)}</span></span>
             )}
             {context.as_of && (
               <span>
-                data as of{' '}
-                <span className="tabular text-fg-2">
-                  {new Date(context.as_of * 1000).toLocaleTimeString('en-IN', { hour: '2-digit', minute: '2-digit', hour12: false })}
-                </span>
+                Data as of{' '}
+                <span className="tabular text-fg-2">{formatDateTime(new Date(context.as_of * 1000).toISOString())}</span>
               </span>
             )}
           </div>
         )}
-      </div>
+        {context?.saved_run && (
+          <p className="mt-2 text-caption text-fg-2">
+            {context.made_at ? `The text was written ${formatDateTime(new Date(context.made_at * 1000).toISOString())}` : 'The text was written earlier today'}
+            {' '}and is shared by everyone who runs {context.symbol} today. The price, the plan and your rules are from now.
+          </p>
+        )}
+      </Panel>
 
       {error && (
-        <div className="glass rounded-xl flex items-start gap-3 p-5">
+        <div className="glass rounded-2xl flex items-start gap-3 p-5 md:p-6">
           <WifiOff size={16} className="mt-0.5 shrink-0 text-warn" />
-          <p className="text-sm leading-relaxed text-fg-2">{error}</p>
+          <p className="text-body-sm text-fg-2">{error}</p>
         </div>
       )}
 
       {/* The desk changed provider mid-run. Not an error — the run continued —
           but the reader deserves to know which model answered which seat. */}
       {state.failover && (
-        <div className="glass rounded-xl flex items-start gap-3 p-4">
-          <Shuffle size={15} className="mt-0.5 shrink-0 text-warn" />
-          <div className="min-w-0">
-            <p className="text-[13px] leading-relaxed text-fg-2">{state.failover}</p>
-            {state.fallbackCalls > 0 && (
-              <p className="mt-1 text-caption text-fg-3">
-                <span className="tabular">{state.fallbackCalls}</span> of this run&apos;s seats were
-                served by the fallback.
-              </p>
-            )}
-          </div>
+        <div className="glass rounded-2xl p-5 md:p-6">
+          <p className="text-body-sm text-fg-2">{state.failover}</p>
+          {state.fallbackCalls > 0 && (
+            <p className="mt-1 text-caption text-fg-3">
+              The backup gave <span className="tabular">{state.fallbackCalls}</span> of this run&apos;s answers.
+            </p>
+          )}
         </div>
       )}
 
@@ -270,20 +249,16 @@ export default function TradingDeskSection({
         pending={running && Boolean(context) && analysts.length === 4 && !summary}
       />
 
-      {summary ? <SummaryPanel summary={summary} /> : running && debate.length >= 2 && <SummaryPending />}
-      {rules && <RulesPanel rules={rules} currency={currency} />}
+      {summary ? <SummaryPanel summary={summary} sources={context?.sources} engines={context?.engines ?? {}} /> : running && debate.length >= 2 && <SummaryPending />}
+      {rules && <RulesPanel rules={rules} />}
 
       {/* ---- Notes ---- */}
       {showNotes ? (
         <DeskNotes symbol={symbol} refreshKey={notesKey} />
       ) : (
-        <button
-          onClick={() => setShowNotes(true)}
-          className="glass rounded-xl flex w-full items-center justify-center gap-2 p-4 text-xs font-semibold text-fg-2 transition-colors hover:text-fg"
-        >
-          <BookOpen size={14} className="text-fg-2" />
+        <Button variant="secondary" className="self-center" onClick={() => { flushSync(() => setShowNotes(true)); focusDeskNotes(); }}>
           Show desk notes from past runs
-        </button>
+        </Button>
       )}
     </div>
   );

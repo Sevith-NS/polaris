@@ -26,6 +26,7 @@ module.exports = {
   content: [
     "./src/components/**/*.{js,ts,jsx,tsx,mdx}",
     "./src/app/**/*.{js,ts,jsx,tsx,mdx}",
+    "./src/paid/**/*.{js,ts,jsx,tsx,mdx}", // only on the owner's computer (docs/ARCHITECTURE.md §5.5)
   ],
   theme: {
     // Replace, not extend: only these radii exist. v4: Apple-style continuous

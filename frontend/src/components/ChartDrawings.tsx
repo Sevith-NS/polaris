@@ -17,10 +17,11 @@ import {
   MousePointer2, TrendingUp, MoveUpRight, Minus, Square, Rows3, Eraser, Trash2,
 } from '@/components/ui/icons';
 import clsx from 'clsx';
+import { useToast } from '@/components/ui/Toast';
 import {
   Drawing, DrawingType, HitPart, Projector, Pt, ToolId,
   POINT_COUNT, drawingsStorageKey, hitTestDrawings, loadDrawings, logicalToTime,
-  medianSpacing, newDrawingId, renderDrawing, saveDrawings, timeToLogical, timeToUnix,
+  medianSpacing, newDrawingId, renderDrawing, restoreDrawings, saveDrawings, timeToLogical, timeToUnix, whileOpen,
 } from '../lib/drawings';
 
 // ---------------------------------------------------------------------------
@@ -44,15 +45,17 @@ const DEFAULT_SPACING = 86400; // one day, used only before any data arrives
  * `mouseWheel: false` on both is load-bearing, not a preference: Chart owns the
  * wheel gesture with its own listener on the wrapper so that zooming survives
  * this overlay canvas covering the library's. Handing the wheel back to the
- * library here would double-apply every notch. Everything else stays on, so
- * drag-to-pan, pinch and axis scaling behave normally.
+ * library here would double-apply every notch. `vertTouchDrag: false` leaves an
+ * up or down swipe to the page, or a finger could never get past the chart on a
+ * phone. Everything else stays on, so drag-to-pan, pinch and axis scaling
+ * behave normally.
  */
 export const CHART_INTERACTION_FREE = {
   handleScroll: {
     mouseWheel: false,
     pressedMouseMove: true,
     horzTouchDrag: true,
-    vertTouchDrag: true,
+    vertTouchDrag: false,
   },
   handleScale: {
     mouseWheel: false,
@@ -90,6 +93,7 @@ interface DragState {
 export function useChartDrawings({
   chartRef, seriesRef, wrapRef, canvasRef, data, symbol, epoch, enabled = true,
 }: UseChartDrawingsArgs) {
+  const toast = useToast();
   const storageKey = useMemo(() => drawingsStorageKey(symbol), [symbol]);
 
   const [activeTool, setActiveTool] = useState<ToolId>('cursor');
@@ -161,6 +165,9 @@ export function useChartDrawings({
     setDrawings(next);
     saveDrawings(storageKey, next);
   }, [storageKey]);
+
+  // Undo can come after a timeframe switch has replaced this chart with another.
+  useEffect(() => whileOpen(storageKey, (old) => commit([...old, ...drawingsRef.current])), [storageKey, commit]);
 
   // ------------------------------------------------------- chart <-> pixels
   const ptToXY = useCallback((pt: Pt) => {
@@ -459,6 +466,14 @@ export function useChartDrawings({
     };
   }, [enabled, wrapRef, localXY, inPane, projector, xyToPt, storageKey]);
 
+  /** Whether a press here belongs to the drawings: a tool is active, or a drawing is under the pointer. */
+  const claims = useCallback((e: { clientX: number; clientY: number }) => {
+    if (!enabled) return false;
+    if (activeToolRef.current !== 'cursor' || dragRef.current) return true;
+    const local = localXY(e);
+    return !!local && inPane(local.x, local.y) && !!hitTestDrawings(local.x, local.y, drawingsRef.current, projector());
+  }, [enabled, localXY, inPane, projector]);
+
   // ------------------------------------------------------------- actions
   const deleteSelected = useCallback(() => {
     const id = selectedIdRef.current;
@@ -468,10 +483,16 @@ export function useChartDrawings({
   }, [commit]);
 
   const clearAll = useCallback(() => {
+    const old = drawingsRef.current;
     commit([]);
     setSelectedId(null);
     anchorRef.current = null;
-  }, [commit]);
+    if (!old.length) return;
+    toast.show({
+      message: old.length === 1 ? 'Drawing cleared' : `${old.length} drawings cleared`,
+      action: { label: 'Undo', onClick: () => restoreDrawings(storageKey, old) },
+    });
+  }, [commit, storageKey, toast]);
 
   const selectTool = useCallback((id: ToolId) => {
     anchorRef.current = null;
@@ -513,6 +534,7 @@ export function useChartDrawings({
     selectedId,
     deleteSelected,
     clearAll,
+    claims,
     canvasHandlers: {
       onPointerDown: onCanvasPointerDown,
       onPointerMove: onCanvasPointerMove,
@@ -540,7 +562,8 @@ export function DrawingRail({
       role="toolbar"
       aria-orientation="vertical"
       aria-label="Drawing tools"
-      className="flex w-10 shrink-0 flex-col items-center gap-1 border-r border-line bg-ink-0 py-2"
+      // Eight 44px buttons fill a phone's whole chart (ChartPanel sets its height), so no gaps there.
+      className="flex w-[45px] shrink-0 flex-col items-center border-r border-line bg-ink-0 lg:w-10 lg:gap-1 lg:py-2"
     >
       {TOOLS.map(t => (
         <button
@@ -551,7 +574,7 @@ export function DrawingRail({
           aria-pressed={activeTool === t.id}
           onClick={() => onSelectTool(t.id)}
           className={clsx(
-            'flex h-8 w-8 items-center justify-center rounded-md transition-colors',
+            'flex h-11 w-11 items-center justify-center rounded-md transition-colors lg:h-8 lg:w-8',
             activeTool === t.id
               ? 'bg-fg-2/20 text-fg-2'
               : 'text-fg-3 hover:bg-white/[0.06] hover:text-fg',
@@ -570,7 +593,7 @@ export function DrawingRail({
         disabled={!canDelete}
         onClick={onDelete}
         className={clsx(
-          'flex h-8 w-8 items-center justify-center rounded-md transition-colors',
+          'flex h-11 w-11 items-center justify-center rounded-md transition-colors lg:h-8 lg:w-8',
           canDelete
             ? 'text-down hover:bg-down/10'
             : 'cursor-not-allowed text-fg-3/40',
@@ -587,7 +610,7 @@ export function DrawingRail({
         title="Clear all drawings"
         aria-label="Clear all drawings"
         onClick={onClearAll}
-        className="flex h-8 w-8 items-center justify-center rounded-md text-fg-3 transition-colors hover:bg-white/[0.06] hover:text-warn"
+        className="flex h-11 w-11 items-center justify-center rounded-md text-fg-3 transition-colors hover:bg-white/[0.06] hover:text-warn lg:h-8 lg:w-8"
       >
         <Eraser size={15} />
       </button>
@@ -603,9 +626,8 @@ export function DrawingHint({ tool }: { tool: ToolId }) {
   if (tool === 'cursor') return null;
   return (
     <div className="pointer-events-none absolute bottom-10 left-1/2 z-20 -translate-x-1/2 rounded-md border border-fg-2/30 bg-ink-0 px-3 py-1.5 text-caption text-fg-2">
-      {tool === 'hline'
-        ? 'Click to place line · Esc to cancel'
-        : 'Click start and end points · Esc to cancel'}
+      {tool === 'hline' ? 'Select where the line goes.' : 'Select the start point, then the end point.'}
+      <span className="hidden [@media(any-hover:hover)_and_(any-pointer:fine)]:inline"> Press Esc to cancel.</span>
     </div>
   );
 }

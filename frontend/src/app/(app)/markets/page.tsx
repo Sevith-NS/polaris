@@ -6,14 +6,14 @@ import { Suspense, useMemo } from 'react';
 import { Panel } from '@/components/PageHeader';
 import FreshnessNote from '@/components/discover/FreshnessNote';
 import UniversePicker from '@/components/discover/UniversePicker';
-import { BreadthBar } from '@/components/home/MarketBreadth';
+import { BreadthBar, MarketBreadth } from '@/components/home/MarketBreadth';
 import { MoverTable, type MoverItem } from '@/components/markets/MoverTable';
-import { useUniverse, useUniverses } from '@/components/markets/universe';
+import { countOf, useUniverse, useUniverses } from '@/components/markets/universe';
 import { Button } from '@/components/ui/Button';
 import { Change } from '@/components/ui/Change';
 import { ArrowRight } from '@/components/ui/icons';
-import { EmptyState, ErrorState, LoadingBlock } from '@/components/ui/States';
-import { direction, formatMoney } from '@/lib/format';
+import { EmptyState, ErrorState, LoadingBlock, StaleNote } from '@/components/ui/States';
+import { direction, formatDay, formatMoney } from '@/lib/format';
 import { useApi } from '@/lib/useApi';
 import type { DiscoverCard, DiscoverResponse } from '@/types/discover';
 
@@ -39,9 +39,10 @@ function Loading() {
 
 function Overview() {
   const [universe, setUniverse] = useUniverse();
-  const { data, error, loading, reload } = useApi<DiscoverResponse>(
+  const market = useApi<DiscoverResponse>(
     `/api/discover?universe=${encodeURIComponent(universe)}&all=1`,
   );
+  const { data, error, loading, reload } = market;
   const universes = useUniverses(data?.universes);
 
   const cards = useMemo(() => data?.cards ?? [], [data]);
@@ -53,7 +54,7 @@ function Overview() {
     return {
       up: up.length, down: down.length, flat: priced.length - up.length - down.length,
       tiles: [...byMove, ...cards.filter((c) => c.change_1d_pct === null)],
-      // Only names that moved that way, as on Home. On a red day the top of the list can still be down.
+      // Only those that moved that way, as on Home. On a red day the top of the list can still be down.
       gainers: up.slice(0, MOVERS), losers: down.reverse().slice(0, MOVERS),
       tagged: cards.filter((c) => c.tags.length > 0).length,
     };
@@ -66,6 +67,7 @@ function Overview() {
         <UniversePicker universes={universes} value={universe} onChange={setUniverse} />
         <FreshnessNote asOf={data?.as_of} freshness={data} />
       </div>
+      <StaleNote state={market} />
       {universe === 'bonds' && (
         <p className="text-body-sm text-fg-2">Bond prices have no free live feed, so bond ETFs from the US and India stand in.</p>
       )}
@@ -80,7 +82,7 @@ function Overview() {
           <>
             <section aria-labelledby="day-h" className="glass flex flex-col gap-4 rounded-2xl p-5 md:p-6">
               <div className="flex flex-col gap-1">
-                <h2 id="day-h" className="text-body-sm text-fg-2">Today in {label}</h2>
+                <h2 id="day-h" className="text-body-sm text-fg-2">{label}{data?.as_of && `, session of ${formatDay(data.as_of)}`}</h2>
                 <p className="text-figure tabular">
                   {day.up} <span className="text-h4 text-fg-2">of {day.up + day.down + day.flat} are up</span>
                 </p>
@@ -93,7 +95,7 @@ function Overview() {
               }} />
             </section>
 
-            <Panel level={2} id="moves-h" title="Today's moves" aside={`${cards.length} names, biggest gain first`}>
+            <Panel level={2} id="moves-h" title="All moves" aside={`${countOf(cards.length, universes, universe)}, biggest gain first`}>
               <ul className="grid grid-cols-2 gap-2 sm:grid-cols-3 md:grid-cols-4 lg:grid-cols-6 xl:grid-cols-8">
                 {day.tiles.map((c) => (
                   <li key={c.symbol}>
@@ -113,14 +115,16 @@ function Overview() {
 
             <div className="grid grid-cols-1 gap-5 lg:grid-cols-2">
               <Panel level={2} id="gains-h" title="Biggest gains">
-                {day.gainers.length ? <MoverTable items={day.gainers.map(toItem)} caption={`Biggest gains in ${label} today`} />
-                  : <p className="text-body-sm text-fg-2">Nothing in {label} is up today.</p>}
+                {day.gainers.length ? <MoverTable items={day.gainers.map(toItem)} caption={`Biggest gains in ${label}`} />
+                  : <p className="text-body-sm text-fg-2">Nothing in {label} is up in this session.</p>}
               </Panel>
               <Panel level={2} id="falls-h" title="Biggest falls">
-                {day.losers.length ? <MoverTable items={day.losers.map(toItem)} caption={`Biggest falls in ${label} today`} />
-                  : <p className="text-body-sm text-fg-2">Nothing in {label} is down today.</p>}
+                {day.losers.length ? <MoverTable items={day.losers.map(toItem)} caption={`Biggest falls in ${label}`} />
+                  : <p className="text-body-sm text-fg-2">Nothing in {label} is down in this session.</p>}
               </Panel>
             </div>
+
+            <MarketBreadth />
 
             <Link href={`/markets/ideas?u=${encodeURIComponent(universe)}`}
                   className="glass group flex flex-wrap items-center justify-between gap-3 rounded-2xl p-5 md:p-6">
@@ -128,7 +132,7 @@ function Overview() {
                 <span className="text-h4">Setups in {label}</span>
                 <span className="text-body-sm text-fg-2">
                   {day.tagged
-                    ? `${day.tagged} names carry a setup tag, with the numbers that set it.`
+                    ? `${countOf(day.tagged, universes, universe)} ${day.tagged === 1 ? 'carries' : 'carry'} a setup tag, with the numbers that set it.`
                     : 'Nothing is tagged right now. Tags update as prices refresh, about every 30 minutes.'}
                 </span>
               </span>

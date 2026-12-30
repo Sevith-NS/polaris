@@ -5,32 +5,22 @@ import { useState, type FormEvent } from 'react';
 import { Button } from '@/components/ui/Button';
 import { Field, describedBy, inputClass } from '@/components/ui/Field';
 import { Sheet } from '@/components/ui/Sheet';
+import { SYMBOL, SymbolSearch } from '@/components/watchlists/SymbolSearch';
+import { KIND_COPY } from '@/lib/alerts';
 import { apiPatch, apiPost, errorMessage } from '@/lib/api';
+import { useCurrencies } from '@/lib/useQuotes';
 import type { Alert, AlertKind } from '@/types/api';
 
 export const CHECK_NOTE = 'Checked about once a minute while Polaris is open, on delayed data. An alert fires once, then waits for you to turn it back on.';
-
-export const KIND_COPY: Record<AlertKind, { label: string; option: string; hint: string }> = {
-  price_above: { label: 'Price rises to', option: 'Price rises to a level', hint: 'Fires when the price is at or above this level.' },
-  price_below: { label: 'Price falls to', option: 'Price falls to a level', hint: 'Fires when the price is at or below this level.' },
-  move_pct: { label: 'Day’s move reaches', option: 'Day’s move, up or down, reaches a percentage',
-              hint: 'Fires when the day’s change, up or down, is at least this many percent.' },
-};
-
-// Same rule as the API (flint_api/validators.py), so mistakes show before sending.
-const SYMBOL = /^[A-Za-z0-9^][A-Za-z0-9.\-=&^]{0,23}$/;
-
-/** One sentence for an alert's condition, e.g. "RELIANCE.NS price rises to 3,000". */
-export function describeAlert(a: Pick<Alert, 'symbol' | 'kind' | 'threshold'>): string {
-  const n = Number(a.threshold).toLocaleString('en-IN', { maximumFractionDigits: 8 });
-  return a.kind === 'move_pct' ? `${a.symbol} moves ${n}% or more in a day` : `${a.symbol} ${KIND_COPY[a.kind].label.toLowerCase()} ${n}`;
-}
 
 function Form({ alert, initialSymbol, initialKind, initialThreshold, onDone }: {
   alert?: Alert; initialSymbol?: string; initialKind?: AlertKind; initialThreshold?: string; onDone: (saved: Alert) => void;
 }) {
   const editing = Boolean(alert);
   const [symbol, setSymbol] = useState(alert?.symbol ?? initialSymbol ?? '');
+  // The symbol as given or picked, never one half typed: its quote says which currency the price is in.
+  const [known, setKnown] = useState(symbol);
+  const currency = useCurrencies(known ? [known] : [])(known);
   const [kind, setKind] = useState<AlertKind>(alert?.kind ?? initialKind ?? 'price_above');
   const [threshold, setThreshold] = useState(alert ? String(Number(alert.threshold)) : initialThreshold ?? '');
   const [note, setNote] = useState(alert?.note ?? '');
@@ -39,7 +29,7 @@ function Form({ alert, initialSymbol, initialKind, initialThreshold, onDone }: {
   const [serverError, setServerError] = useState('');
 
   const value = Number(threshold);
-  const symbolError = !editing && !SYMBOL.test(symbol.trim()) ? 'Enter a symbol, e.g. RELIANCE.NS or AAPL.' : null;
+  const symbolError = !editing && !SYMBOL.test(symbol.trim()) ? 'Pick a result, or type a symbol like RELIANCE.NS or AAPL.' : null;
   const thresholdError = !(threshold.trim() && Number.isFinite(value) && value > 0)
     ? (kind === 'move_pct' ? 'Enter a percentage above 0.' : 'Enter a price above 0.')
     : kind === 'move_pct' && value > 100 ? 'Use a percentage up to 100.' : null;
@@ -75,15 +65,17 @@ function Form({ alert, initialSymbol, initialKind, initialThreshold, onDone }: {
         </p>
       ) : (
         <>
-          <Field id="alert-symbol" label="Symbol" hint="As on the symbol page, e.g. RELIANCE.NS, TCS.NS, AAPL." error={show(symbolError)}>
-            <input id="alert-symbol" value={symbol} onChange={(e) => setSymbol(e.target.value)} autoComplete="off"
-                   autoCapitalize="characters" spellCheck={false} className={clsx(inputClass, 'uppercase')}
-                   aria-invalid={Boolean(show(symbolError))} aria-describedby={describedBy('alert-symbol', Boolean(show(symbolError)))} />
+          <Field id="alert-symbol" label="Symbol" hint="Pick a result, or type a symbol like RELIANCE.NS or AAPL." error={show(symbolError)}
+                 className="relative">
+            <SymbolSearch id="alert-symbol" value={symbol} onChange={(text) => { setSymbol(text); setKnown(''); }}
+                          onPick={(picked) => { setSymbol(picked); setKnown(picked); }} pickLabel="Choose"
+                          noMatches={(typed) => <>No matches. You can still use <span className="ticker">{typed}</span> as typed.</>}
+                          invalid={Boolean(show(symbolError))} describedBy={describedBy('alert-symbol', Boolean(show(symbolError)))} />
           </Field>
           <fieldset className="flex flex-col gap-2">
             <legend className="mb-1.5 text-table text-fg-2">Alert me when</legend>
             {(Object.keys(KIND_COPY) as AlertKind[]).map((k) => (
-              <label key={k} className={clsx('flex min-h-11 cursor-pointer items-center gap-3 border px-3 text-body-sm',
+              <label key={k} className={clsx('flex min-h-11 cursor-pointer items-center gap-3 rounded-lg border px-3 text-body-sm transition-colors duration-fast',
                 kind === k ? 'border-fg bg-white/[0.06]' : 'border-white/15 hover:border-white/30')}>
                 <input type="radio" name="alert-kind" value={k} checked={kind === k} onChange={() => setKind(k)} className="accent-fg" />
                 {KIND_COPY[k].option}
@@ -92,7 +84,7 @@ function Form({ alert, initialSymbol, initialKind, initialThreshold, onDone }: {
           </fieldset>
         </>
       )}
-      <Field id="alert-threshold" label={kind === 'move_pct' ? 'Move (%)' : 'Price'} hint={KIND_COPY[kind].hint}
+      <Field id="alert-threshold" label={kind === 'move_pct' ? 'Move (%)' : currency ? `Price (${currency})` : 'Price'} hint={KIND_COPY[kind].hint}
              error={show(thresholdError)}>
         <input id="alert-threshold" inputMode="decimal" value={threshold} onChange={(e) => setThreshold(e.target.value)}
                className={inputClass} aria-invalid={Boolean(show(thresholdError))}
@@ -120,7 +112,6 @@ export function AlertSheet({ open, onClose, alert, initialSymbol, initialKind, i
       {/* Sheet unmounts its body once closed, so each opening starts from a clean form. */}
       <Form key={alert?.id ?? 'new'} alert={alert} initialSymbol={initialSymbol} initialKind={initialKind}
             initialThreshold={initialThreshold} onDone={(saved) => { onSaved(saved); onClose(); }} />
-
     </Sheet>
   );
 }

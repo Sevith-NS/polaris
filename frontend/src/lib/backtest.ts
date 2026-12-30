@@ -1,6 +1,7 @@
 // Client for the backtester (backend/backtest/).
 
 import { API_BASE } from './api';
+import { formatDay, formatMoney, formatNumber, formatPct, formatShare, UNAVAILABLE } from './format';
 import { readSseStream } from './sse';
 import type {
   BacktestResult, OptimizeEvent, StrategyInfo, WalkForwardEvent,
@@ -112,32 +113,58 @@ export const streamWalkForward = (
 
 /* ------------------------------------------------------------- formatting */
 
-export const pct = (v: number | null | undefined, digits = 2) =>
-  v === null || v === undefined || !Number.isFinite(v)
-    ? '–'
-    : `${v >= 0 ? '' : ''}${(v * 100).toFixed(digits)}%`;
+const EXITS: Record<string, string> = {
+  signal: 'Exit signal', stop: 'Stop', 'stop-gap': 'Stop, after a gap', trail: 'Trailing stop', 'trail-gap': 'Trailing stop, after a gap',
+  target: 'Target', time: 'Time limit', 'end-of-data': 'End of the data',
+};
+/** Why a trade closed. A position sold in two parts comes as "L1:stop", one row for each part. */
+export const exitWords = (reason: string) => EXITS[reason.replace(/^L\d:/, '')] ?? reason;
 
-export const signedPct = (v: number | null | undefined, digits = 2) =>
-  v === null || v === undefined || !Number.isFinite(v)
-    ? '–'
-    : `${v > 0 ? '+' : ''}${(v * 100).toFixed(digits)}%`;
+/** Names for the server's strategy ids (backtest/strategies.py). It sends only the id and a description. */
+const STRATEGY_LABELS: Record<string, string> = {
+  atr_breakout: 'Breakout with an ATR stop',
+  bbands: 'Bollinger Band reversal',
+  buyhold: 'Buy and hold',
+  donchian: 'Donchian channel breakout',
+  ema_cross: 'Moving average crossover (EMA)',
+  ema_pullback: 'Pullback in an uptrend',
+  ema_ribbon: 'Moving average ribbon (EMA)',
+  macd: 'MACD crossover',
+  rsi: 'RSI reversal',
+  sma_cross: 'Moving average crossover (SMA)',
+  supertrend: 'SuperTrend',
+  swingpro_in: 'Swing Pro for India',
+};
 
-export const num = (v: number | null | undefined, digits = 2) =>
-  v === null || v === undefined || !Number.isFinite(v) ? '–' : v.toFixed(digits);
+export function strategyLabel(id: string): string {
+  const words = id.replace(/_/g, ' ');
+  return STRATEGY_LABELS[id] ?? words.charAt(0).toUpperCase() + words.slice(1);
+}
 
-/** An infinite profit factor is a real result (no losing trades), not an error. */
+/** The API sends returns as fractions, 0.12 for 12%. */
+const times100 = (v: number | null | undefined) => (v === null || v === undefined ? null : v * 100);
+
+export const pct = (v: number | null | undefined, digits = 2) => formatShare(times100(v), digits);
+
+export const signedPct = (v: number | null | undefined, digits = 2) => formatPct(times100(v), digits);
+
+export const num = (v: number | null | undefined, digits = 2) => formatNumber(v, digits);
+
+/**
+ * Profit factor, payoff and omega. The server sends null for infinity (nothing
+ * was lost), which is a real result. A field it didn't send isn't known.
+ */
 export const ratio = (v: number | null | undefined, digits = 2) =>
-  v === null || v === undefined ? '∞' : !Number.isFinite(v) ? '∞' : v.toFixed(digits);
+  v === null || v === Infinity ? '∞' : formatNumber(v, digits);
 
-export const money = (v: number | null | undefined, currency = 'USD') =>
-  v === null || v === undefined || !Number.isFinite(v)
-    ? '–'
-    : new Intl.NumberFormat('en-US', {
-        style: 'currency', currency, maximumFractionDigits: 0,
-      }).format(v);
+export const money = (v: number | null | undefined, currency: string | null) => formatMoney(v, currency, 0);
 
 export const shortDate = (iso: string | null | undefined) =>
-  iso ? iso.slice(0, 10) : '–';
+  iso ? formatDay(iso.slice(0, 10)) : UNAVAILABLE;
+
+/** "11 Jan 2020 to 23 Dec 2026", or one word when either end isn't known. */
+export const dateRange = (start: string | null | undefined, end: string | null | undefined) =>
+  start && end ? `${shortDate(start)} to ${shortDate(end)}` : UNAVAILABLE;
 
 /** Green above zero, red below, muted at exactly nothing. */
 export const toneFor = (v: number | null | undefined) =>

@@ -23,12 +23,14 @@ export function useSymbolSearch(query: string, delayMs = 180) {
   const [results, setResults] = useState<SearchResult[]>([]);
   const [status, setStatus] = useState<'idle' | 'loading' | 'error'>('idle');
   const [error, setError] = useState('');
+  const [sent, setSent] = useState(''); // the last query asked for
+  const q = query.trim();
 
   useEffect(() => {
-    const q = query.trim();
     if (!q) return;
     const controller = new AbortController();
     const timer = window.setTimeout(() => {
+      setSent(q);
       setStatus('loading');
       setResults([]);
       apiGet<{ quotes: SearchResult[] }>(`/api/search?q=${encodeURIComponent(q)}`, controller.signal)
@@ -40,7 +42,8 @@ export function useSymbolSearch(query: string, delayMs = 180) {
         });
     }, delayMs);
     return () => { window.clearTimeout(timer); controller.abort(); };
-  }, [query, delayMs]);
+  }, [q, delayMs]);
 
-  return { results, status, error };
+  // Between typing and asking, the search is on its way too.
+  return { results, status: q && q !== sent ? 'loading' as const : status, error };
 }

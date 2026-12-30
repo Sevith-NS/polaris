@@ -2,30 +2,31 @@
 
 import { useEffect, useRef } from 'react';
 import { ColorType, LineSeries, LineStyle, createChart, type Time } from 'lightweight-charts';
-import { cssVar } from '@/lib/theme';
+import { cssVar, withAlpha } from '@/lib/theme';
 
 type Point = { date: string; index: number };
 
 const toLine = (points: Point[]) => points.map((p) => ({ time: p.date as Time, value: p.index }));
 
 /**
- * Growth of 100 for the portfolio against its benchmark, on one axis. The
- * portfolio line is paper blue for simulated money and white for real money.
+ * Growth of 100 for a paper portfolio, in paper blue, against its benchmark,
+ * on one axis.
  */
-export function PerformanceChart({ portfolio, benchmark, paper, height }: {
-  portfolio: Point[]; benchmark?: Point[]; paper: boolean; height: number;
+export function PerformanceChart({ portfolio, benchmark, height }: {
+  portfolio: Point[]; benchmark?: Point[]; height: number;
 }) {
   const ref = useRef<HTMLDivElement>(null);
 
   useEffect(() => {
     if (!ref.current) return;
+    const grid = withAlpha(cssVar('--fg'), 0.04), edge = withAlpha(cssVar('--fg'), 0.1);
     const chart = createChart(ref.current, {
       layout: { background: { type: ColorType.Solid, color: 'transparent' }, textColor: cssVar('--fg-2') },
       autoSize: true,
       height,
-      grid: { vertLines: { color: 'rgba(255,255,255,0.04)' }, horzLines: { color: 'rgba(255,255,255,0.04)' } },
-      timeScale: { borderColor: 'rgba(255,255,255,0.1)' },
-      rightPriceScale: { borderColor: 'rgba(255,255,255,0.1)' },
+      grid: { vertLines: { color: grid }, horzLines: { color: grid } },
+      timeScale: { borderColor: edge },
+      rightPriceScale: { borderColor: edge, entireTextOnly: true },
       crosshair: { mode: 1 },
     });
     if (benchmark?.length) {
@@ -34,11 +35,11 @@ export function PerformanceChart({ portfolio, benchmark, paper, height }: {
       }).setData(toLine(benchmark));
     }
     chart.addSeries(LineSeries, {
-      color: cssVar(paper ? '--paper' : '--fg'), lineWidth: 2, priceLineVisible: false,
+      color: cssVar('--paper'), lineWidth: 2, priceLineVisible: false,
     }).setData(toLine(portfolio));
     chart.timeScale().fitContent();
     return () => chart.remove();
-  }, [portfolio, benchmark, paper, height]);
+  }, [portfolio, benchmark, height]);
 
-  return <div ref={ref} style={{ height }} className="w-full" aria-hidden="true" />;
+  return <div ref={ref} style={{ height }} className="w-full" role="figure" aria-label="Growth of 100 over time" />;
 }

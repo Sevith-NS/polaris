@@ -10,11 +10,11 @@ const LABEL: Record<SyncStatus, string> = {
 };
 
 /**
- * Broker name · when the data was read (if shown) · state (docs/DESIGN.md §7). Amber for anything
- * that needs the person to act; the words carry the state, never colour alone.
+ * Broker name (unless it's already beside this) · when the data was read (if shown) · state (docs/DESIGN.md §7).
+ * Amber for anything that needs the person to act; the words carry the state, never colour alone.
  */
 export function SyncBadge({ broker, status, lastSyncedAt, className }: {
-  broker: string; status: SyncStatus; lastSyncedAt: string | null; className?: string;
+  broker?: string; status: SyncStatus; lastSyncedAt: string | null; className?: string;
 }) {
   const attention = status === 'needs_reconnect' || status === 'error';
   return (
@@ -22,14 +22,8 @@ export function SyncBadge({ broker, status, lastSyncedAt, className }: {
     <span className={clsx('pill inline-flex max-w-full flex-wrap items-center gap-x-2 gap-y-0.5 whitespace-normal text-caption',
       attention ? 'text-warn' : 'text-fg-2', className)}>
       <span aria-hidden="true" className={clsx('h-1.5 w-1.5 rounded-full', attention ? 'bg-warn' : 'bg-fg-3')} />
-      <span className="text-fg">{broker}</span>
-      {lastSyncedAt && (
-        <>
-          <span aria-hidden="true">·</span>
-          <span>updated {timeAgo(lastSyncedAt)}</span>
-        </>
-      )}
-      <span aria-hidden="true">·</span>
+      {broker && <><span className="text-fg">{broker}</span><span aria-hidden="true">·</span></>}
+      {lastSyncedAt && <><span>updated {timeAgo(lastSyncedAt)}</span><span aria-hidden="true">·</span></>}
       <span>{LABEL[status]}</span>
     </span>
   );

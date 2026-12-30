@@ -1,24 +1,18 @@
 'use client';
 
-import { Landmark, CandlestickChart, Newspaper, Waves, Users2 } from '@/components/ui/icons';
 import clsx from 'clsx';
 import type { AnalystEvent } from '../../types/agents';
+import { Panel } from '@/components/PageHeader';
 import { Skeleton } from '@/components/ui/States';
+import { formatNumber, formatShare, formatSigned } from '../../lib/format';
 import { ANALYST_ORDER, scoreColor } from './deskFormat';
-import { MicroLabel, ScoreBar, SeatError } from './DeskAtoms';
-
-const ICONS: Record<string, React.ReactNode> = {
-  fundamentals: <Landmark size={13} />,
-  technical: <CandlestickChart size={13} />,
-  news: <Newspaper size={13} />,
-  sentiment: <Waves size={13} />,
-};
+import { MicroLabel, ScoreBar, SeatError, SeatNote } from './DeskAtoms';
 
 const REMITS: Record<string, string> = {
-  fundamentals: 'statements · valuation vs own history',
-  technical: 'phase · levels · factor votes',
-  news: 'headline flow · outlet spread',
-  sentiment: 'flow · positioning · crowd',
+  fundamentals: 'Statements and valuation',
+  technical: 'Price trend, levels and factors',
+  news: 'Headlines and their outlets',
+  sentiment: 'Volume, volatility and headline tone',
 };
 
 /** Same names the backend files under, so a card doesn't change title when it lands. */
@@ -32,11 +26,8 @@ const NAMES: Record<string, string> = {
 /** A seat still reading, drawn in the shape of the card it will become. */
 function PendingCard({ role }: { role: string }) {
   return (
-    <div role="status" aria-label={`${NAMES[role]} is reading`} className="flex flex-col rounded-xl well p-3.5">
-      <div className="flex items-center gap-1.5 text-[12px] font-semibold text-fg-2">
-        <span className="text-fg-3">{ICONS[role]}</span>
-        {NAMES[role]}
-      </div>
+    <div role="status" aria-label={`${NAMES[role]} is reading`} className="flex flex-col rounded-xl well p-4">
+      <p className="text-body-sm font-medium text-fg-2">{NAMES[role]}</p>
       <MicroLabel className="mt-0.5">{REMITS[role]}</MicroLabel>
       <Skeleton className="mt-3.5 h-1.5 w-full" />
       <div className="mt-4 flex flex-col gap-2">
@@ -51,28 +42,30 @@ function PendingCard({ role }: { role: string }) {
 function AnalystCard({ card }: { card: AnalystEvent }) {
   const color = scoreColor(card.score);
   return (
-    <div className="flex flex-col rounded-xl well p-3.5">
+    <div className="flex flex-col rounded-xl well p-4">
       <div className="flex items-start justify-between gap-2">
         <div className="min-w-0">
-          <div className="flex items-center gap-1.5 text-[12px] font-semibold text-fg">
-            <span style={{ color }}>{ICONS[card.role]}</span>
-            {card.label}
-          </div>
+          <p className="text-body-sm font-medium text-fg">{card.label}</p>
           <MicroLabel className="mt-0.5">{REMITS[card.role]}</MicroLabel>
         </div>
-        <span className="shrink-0 text-base font-bold tabular" style={{ color }}>
-          {card.score >= 0 ? '+' : ''}{card.score.toFixed(2)}
-        </span>
+        {/* The API fills a failed card with zeros, which would read as a score. */}
+        {!card.error && (
+          <span className="shrink-0 text-body font-medium tabular" style={{ color }}>
+            {formatSigned(card.score)}
+          </span>
+        )}
       </div>
 
-      <div className="mt-2.5">
-        <ScoreBar score={card.score} />
-        <div className="mt-1 flex justify-between text-caption text-fg-3">
-          <span>weaker</span>
-          <span className="tabular">confidence {(card.confidence * 100).toFixed(0)}%</span>
-          <span>stronger</span>
+      {!card.error && (
+        <div className="mt-2.5">
+          <ScoreBar score={card.score} />
+          <div className="mt-1 flex justify-between text-caption text-fg-3">
+            <span>Weaker</span>
+            <span className="tabular">Confidence {formatShare(card.confidence * 100, 0)}</span>
+            <span>Stronger</span>
+          </div>
         </div>
-      </div>
+      )}
 
       {card.error ? (
         <div className="mt-3">
@@ -81,13 +74,13 @@ function AnalystCard({ card }: { card: AnalystEvent }) {
       ) : (
         <>
           {card.report && (
-            <p className="mt-3 text-[12px] leading-relaxed text-fg-2">{card.report}</p>
+            <p className="mt-3 text-body-sm text-fg-2">{card.report}</p>
           )}
           {card.key_points.length > 0 && (
             <ul className="mt-3 space-y-1.5">
               {card.key_points.map((point, i) => (
-                <li key={i} className="flex gap-1.5 text-caption leading-relaxed text-fg-2">
-                  <span className="mt-[3px] h-1 w-1 shrink-0 rounded-full" style={{ background: color }} />
+                <li key={i} className="flex gap-2 text-body-sm text-fg-2">
+                  <span className="mt-2 h-1 w-1 shrink-0 rounded-full" style={{ background: color }} />
                   {point}
                 </li>
               ))}
@@ -95,14 +88,15 @@ function AnalystCard({ card }: { card: AnalystEvent }) {
           )}
           {card.flags.length > 0 && (
             <div className="mt-3 border-t border-line pt-2">
-              <MicroLabel>Would change my mind</MicroLabel>
+              <MicroLabel>What would change this reading</MicroLabel>
               <ul className="mt-1 space-y-1">
                 {card.flags.map((flag, i) => (
-                  <li key={i} className="text-caption leading-relaxed text-fg-3">{flag}</li>
+                  <li key={i} className="text-body-sm text-fg-2">{flag}</li>
                 ))}
               </ul>
             </div>
           )}
+          <SeatNote note={card.note} />
         </>
       )}
     </div>
@@ -128,24 +122,17 @@ export default function AnalystCards({
     : null;
 
   return (
-    <div className="glass rounded-xl p-5">
-      <div className="mb-4 flex flex-wrap items-center justify-between gap-3 border-b border-line pb-3">
-        <h4 className="flex items-center gap-2 text-sm font-semibold text-fg">
-          <Users2 size={15} className="text-fg-2" /> Analyst Team
-          <span className="rounded bg-white/[0.06] px-1.5 py-0.5 text-caption text-fg-3">
-            four specialists · one slice each
-          </span>
-        </h4>
+    <Panel title="Analyst team" level={2} id="desk-analysts-h">
+      <p className="mb-4 text-body-sm text-fg-2">
+        Four analysts each read one part of the data.
         {spread !== null && (
-          <span className="text-caption text-fg-3">
-            Spread{' '}
-            <span className={clsx('font-semibold tabular', spread > 0.8 ? 'text-warn' : 'text-fg-2')}>
-              {spread.toFixed(2)}
-            </span>
-            {spread > 0.8 ? ': the desk is genuinely divided' : ': broadly aligned'}
-          </span>
+          <>
+            {' '}Their scores are{' '}
+            <span className={clsx('tabular', spread > 0.8 ? 'text-warn' : 'text-fg')}>{formatNumber(spread, 2)}</span>
+            {spread > 0.8 ? ' apart, so they disagree.' : ' apart, so they broadly agree.'}
+          </>
         )}
-      </div>
+      </p>
 
       <div className="grid grid-cols-1 gap-3 md:grid-cols-2 xl:grid-cols-4">
         {ordered.map((card) => <AnalystCard key={card.role} card={card} />)}
@@ -153,6 +140,6 @@ export default function AnalystCards({
           <PendingCard key={role} role={role} />
         ))}
       </div>
-    </div>
+    </Panel>
   );
 }

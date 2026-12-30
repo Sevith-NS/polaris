@@ -19,6 +19,7 @@
       }
     ],
     "paths": {
+      "@/paid/*": ["./src/paid/*", "./src/without-paid/*"],
       "@/*": ["./src/*"]
     }
   },

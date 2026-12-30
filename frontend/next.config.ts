@@ -1,4 +1,20 @@
+import tls from "node:tls";
 import type { NextConfig } from "next";
+
+// A company network can answer for Clerk with a certificate of its own. The
+// computer trusts it, but Node only trusts its built-in list. Then the server
+// can't check who is signed in, and sends people back to the sign-in page for
+// ever. So in development Node also trusts what the computer trusts, as run.sh
+// does for the backend. (@types/node 20 doesn't know these two functions.)
+const certificates = tls as typeof tls & {
+  getCACertificates?(list: "default" | "system"): string[];
+  setDefaultCACertificates?(list: string[]): void;
+};
+if (process.env.NODE_ENV === "development" && certificates.getCACertificates) {
+  certificates.setDefaultCACertificates?.(
+    [...certificates.getCACertificates("default"), ...certificates.getCACertificates("system")],
+  );
+}
 
 /**
  * Baseline security headers, applied to every route.
@@ -33,6 +49,10 @@ const nextConfig: NextConfig = {
   // for the backend.
   // Never publish source maps for the browser bundle.
   productionBrowserSourceMaps: false,
+  // The prices of the stories in Your fund are read on the server, so they go along with that page.
+  outputFileTracingIncludes: { "/fund/[story]": ["./src/paid/fund/data/*.json"] },
+  // Don't tell scanners which framework to look up.
+  poweredByHeader: false,
   async headers() {
     return [{ source: "/:path*", headers: securityHeaders }];
   },
@@ -48,6 +68,14 @@ const nextConfig: NextConfig = {
       { source: "/login", destination: "/sign-in", permanent: true },
       { source: "/geotrade/:path*", destination: "/markets", permanent: true },
       { source: "/community", destination: "/home", permanent: true },
+      // Institutions was called Big money for a few days.
+      { source: "/big-money/order-book", destination: "/institutions/order-book", permanent: false },
+      { source: "/big-money/india", destination: "/institutions/fii-dii", permanent: false },
+      { source: "/big-money/bets", destination: "/institutions/short-interest", permanent: false },
+      { source: "/big-money/world", destination: "/institutions/global-flows", permanent: false },
+      { source: "/big-money/:path*", destination: "/institutions", permanent: false },
+      // Your fund had one story before, and links to its runs.
+      { source: "/fund", has: [{ type: "query", key: "run" }], destination: "/fund/2008", permanent: true },
     ];
   },
 };
