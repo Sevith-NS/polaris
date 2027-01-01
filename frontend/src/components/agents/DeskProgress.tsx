@@ -2,7 +2,8 @@
 
 import { useEffect, useState } from 'react';
 import clsx from 'clsx';
-import { Check, CircleDot, Timer } from '@/components/ui/icons';
+import { Check, CircleDot } from '@/components/ui/icons';
+import { Panel } from '@/components/PageHeader';
 import { Spinner } from '@/components/ui/Spinner';
 import type { AnalystEvent, DebateEvent, DeskStage } from '../../types/agents';
 import { formatDuration } from '../../lib/format';
@@ -59,15 +60,8 @@ export default function DeskProgress({
   };
 
   return (
-    <section aria-label="Desk progress" className="glass rounded-xl p-5">
-      <div className="mb-4 flex flex-wrap items-center justify-between gap-3 border-b border-line pb-3">
-        <h4 className="flex items-center gap-2 text-sm font-semibold text-fg">
-          <Timer size={15} className="text-fg-2" /> Working on {symbol}
-        </h4>
-        <span className="text-caption text-fg-3">
-          <span className="tabular text-fg-2">{formatDuration(now - startedAt)}</span> elapsed
-        </span>
-      </div>
+    <Panel title={`Working on ${symbol}`} level={2} id="desk-progress-h"
+           aside={<><span className="text-fg-2">{formatDuration(now - startedAt)}</span> elapsed</>}>
 
       {/* Only step changes are announced; the clock would be noise every second. */}
       <p className="sr-only" aria-live="polite">{stage ? `${STAGE_LABELS[stage]}. ${message}` : ''}</p>
@@ -99,6 +93,6 @@ export default function DeskProgress({
           );
         })}
       </ol>
-    </section>
+    </Panel>
   );
 }

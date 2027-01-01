@@ -103,6 +103,9 @@ export type HoldingRow = {
   fx_rate: string | null;
   /** In the user's base currency; null when the FX rate is unavailable. */
   market_value_base: string | null;
+  price_unavailable: boolean;
+  /** Shares bought with the broker's money (Zerodha's margin funding). Null when none, or not reported. */
+  margin_funded_quantity: string | null;
 };
 
 export type HoldingsResponse = {
@@ -110,9 +113,14 @@ export type HoldingsResponse = {
   /** When the holdings were read live from the broker. */
   as_of: string | null;
   base_currency: string;
+  /** The rate behind `fx_rate`, for each currency in the rows other than the base. Missing from an older API. */
+  fx?: Record<string, { rate: string | null; as_of: string | null; source: string }>;
   holdings: HoldingRow[];
-  totals: { market_value: string; invested: string; unrealized_pnl: string;
-            unrealized_pnl_pct: string | null; market_value_base: string | null };
+  /** Held at the broker, but in rows Polaris couldn't read. */
+  not_shown: string[];
+  /** Over the holdings with a price. `left_out` names the ones without. */
+  totals: { market_value: string | null; invested: string | null; unrealized_pnl: string | null;
+            unrealized_pnl_pct: string | null; market_value_base: string | null; left_out: string[] };
 };
 
 export type PositionRow = {
@@ -159,6 +167,10 @@ export type OrderResult = {
   price?: string;
   currency?: string;
   filled_at?: string;
+  /** Null when the exchange's hours aren't known. Missing on a repeat of an order already placed. */
+  market_closed?: boolean | null;
+  /** When the market last traded at this price. */
+  price_as_of?: string | null;
 };
 
 export type Watchlist = { id: string; name: string; created_at: string; symbols: string[] };
@@ -167,16 +179,21 @@ export type Quote = {
   symbol: string;
   shortName?: string;
   longName?: string;
-  currency?: string;
+  currency?: string | null;
   regularMarketPrice?: number;
-  previousClose?: number;
-  regularMarketChangePercent?: number;
+  previousClose?: number | null;
+  /** Null when the close before isn't known, so the day's change isn't either. */
+  regularMarketChangePercent?: number | null;
   regularMarketVolume?: number;
+  /** When it last traded, in seconds since 1970. */
+  regularMarketTime?: number;
   fiftyTwoWeekHigh?: number;
   fiftyTwoWeekLow?: number;
   stale?: boolean;
   /** Set when no price could be had for this symbol (batch quotes). */
   error?: string;
+  /** Yahoo has no such symbol, as opposed to a price that is down for now. */
+  unknown?: boolean;
 };
 
 /** GET /api/quotes?symbols=A,B: quotes and a month of daily closes, keyed by symbol. */
@@ -226,6 +243,28 @@ export type MarketPulse = {
   source: string;
   computed_at: string;
 };
+
+/** GET /api/markets/moves?market=in|us: the day's move of every large company in one market. */
+export type MarketMoves = {
+  market: 'in' | 'us';
+  /** Who was counted: "NIFTY 500", or "48 large US companies". */
+  universe: string;
+  /** The day the moves belong to. */
+  as_of: string | null;
+  scanned: number;
+  priced: number;
+  /** Still filling: some of them have no price yet. */
+  partial: boolean;
+  /** Symbol and percent. */
+  moves: [string, number][];
+  biggest: { symbol: string; name: string; price: number; currency: string; change_pct: number }[];
+};
+
+/** Who a symbol is. Sectors and industries are Yahoo's, null when it has none (a fund, a coin) or nobody knows. */
+export type Company = { name: string; kind: string | null; sector: string | null; industry: string | null };
+
+/** GET /api/companies?symbols=A,B */
+export type CompaniesResponse = { companies: Record<string, Company>; missing: string[] };
 
 export type FxQuote = {
   pair: string;

@@ -79,6 +79,16 @@ body {
   text-rendering: optimizeLegibility;
 }
 
+/* Phone and tablet: keyboard focus scrolls to a stop above the tab bar and the
+   Ask Polaris button, whose top edge is 144px up, and below the 56px top bar
+   (AppShell, AIAssistant). */
+@media (max-width: 1023.98px) {
+  html:has(.ambient) {
+    scroll-padding-top: calc(64px + env(safe-area-inset-top, 0px));
+    scroll-padding-bottom: calc(152px + env(safe-area-inset-bottom, 0px));
+  }
+}
+
 *,
 *::before,
 *::after {
@@ -92,7 +102,6 @@ a {
 
 button {
   background: none;
-  border: none;
   color: inherit;
   cursor: pointer;
   font: inherit;
@@ -142,8 +151,7 @@ select {
 /* ------------------------------------------------------------------ data -- */
 
 /* Numbers align in columns without a monospace face. */
-.tabular,
-.font-mono {
+.tabular {
   font-variant-numeric: tabular-nums;
 }
 
@@ -151,12 +159,6 @@ select {
   font-weight: 700;
   white-space: nowrap;
   font-variant-numeric: tabular-nums;
-}
-
-.label {
-  font-size: 12px;
-  line-height: 16px;
-  color: var(--fg-3);
 }
 
 /* ----------------------------------------------------------------- glass -- */
@@ -284,11 +286,15 @@ select {
 /* The page: a vertical ink gradient, a grainy monochrome light behind the
    glass, and film grain over everything. Fixed pseudo-elements, so there is
    no JavaScript and no per-frame work. .ambient is the app; the brightest
-   point stays near #5A5A5A so glass text keeps AA. The landing lights itself
-   with .bloom. */
+   point stays near #5A5A5A so glass text keeps AA. */
 .ambient {
+  --light: 0.42;
   position: relative;
   isolation: isolate;
+}
+/* On a phone the tabs sit right on the light, without glass between them. */
+@media (max-width: 1023px) {
+  .ambient { --light: 0.38; }
 }
 .ambient::before,
 .ambient::after {
@@ -300,7 +306,7 @@ select {
 .ambient::before {
   z-index: -1;
   background:
-    radial-gradient(38vmax 52vmax at 100% 18%, rgb(150 150 150 / 0.42), rgb(150 150 150 / 0.12) 45%, transparent 72%),
+    radial-gradient(38vmax 52vmax at 100% 18%, rgb(150 150 150 / var(--light)), rgb(150 150 150 / 0.12) 45%, transparent 72%),
     radial-gradient(42vmax 30vmax at 0% 100%, rgb(255 255 255 / 0.07), transparent 70%),
     linear-gradient(180deg, #0B0B0C 0%, #121212 55%, #181818 100%);
 }
@@ -309,6 +315,56 @@ select {
   opacity: 0.11;
   mix-blend-mode: overlay;
   background-image: var(--grain);
+}
+
+/* ---------------------------------------------------- Home's night sky -- */
+
+/* The one place with a glow (docs/DESIGN.md, v4 overrides): each star shines in
+   its own colour, green up, red down. A dark wash sits over the light field so
+   stars, dots and names keep their contrast. It goes inside the section it
+   darkens, runs past it to the edges of the window (behind the sidebar's
+   glass), and fades out below. A border image can reach outside its box
+   without making the page wider, which a wider box would do on a phone. */
+.sky-night {
+  position: absolute;
+  inset: 0;
+  z-index: -1;
+  pointer-events: none;
+  border-image: linear-gradient(180deg, var(--night) calc(100% - 11rem), transparent) fill 0 / 0 / 12rem 100vw 9rem;
+}
+:root { --night: rgb(7 7 8 / 0.93); }
+.sky-star,
+.sky-glow { border-radius: 9999px; }
+.sky-star { background: radial-gradient(circle, #FFFFFF 0%, rgb(255 255 255 / 0.92) 26%, currentColor 64%); }
+.sky-glow {
+  pointer-events: none;
+  background: radial-gradient(circle, currentColor 0%, transparent 68%);
+  opacity: 0.34;
+}
+/* The light of a market falls off fast and then slowly, like a bright star on a photo. */
+.sky-light {
+  border-radius: 9999px;
+  background: radial-gradient(closest-side, rgb(255 255 255 / 0.46), rgb(255 255 255 / 0.26) 10%, rgb(255 255 255 / 0.12) 22%, rgb(255 255 255 / 0.05) 40%, rgb(255 255 255 / 0.016) 65%, transparent);
+}
+/* The Milky Way with the dark lane in its middle, from the lower left to the upper right. */
+.sky-milky {
+  background: linear-gradient(to bottom right, transparent 30%, rgb(255 255 255 / 0.018) 38%, rgb(255 255 255 / 0.05) 44%, rgb(255 255 255 / 0.08) 47.5%, rgb(255 255 255 / 0.052) 50%, rgb(255 255 255 / 0.084) 52%, rgb(255 255 255 / 0.054) 56%, rgb(255 255 255 / 0.02) 62%, transparent 71%);
+  -webkit-mask-image: radial-gradient(closest-side, #000 20%, transparent);
+  mask-image: radial-gradient(closest-side, #000 20%, transparent);
+}
+/* A name opens a gap in whatever passes behind it. The gap starts softly on the
+   star's side (--from), so the star's glow isn't cut. The shadow keeps a dot off
+   the first letters there, where it could pass for an accent. */
+.sky-ink {
+  background: linear-gradient(var(--from, 90deg), transparent 0, var(--night) 20px, var(--night) calc(100% - 10px), transparent);
+  text-shadow: 0 0 2px var(--ink-0), 0 0 3px var(--ink-0), 0 0 4px var(--ink-0), 0 0 6px var(--ink-0);
+}
+.sky-ink--left { --from: 270deg; }
+.sky-fade {
+  -webkit-mask-image: linear-gradient(180deg, transparent 0, #000 12%, #000 84%, transparent 97%);
+  mask-image: linear-gradient(180deg, transparent 0, #000 12%, #000 84%, transparent 97%);
+  -webkit-mask-clip: no-clip;
+  mask-clip: no-clip;
 }
 
 /* ------------------------------------------------------- landing grain -- */
@@ -350,32 +406,6 @@ select {
   opacity: var(--grain-dark);
   mix-blend-mode: screen;
 }
-
-/* A free-floating silver bloom: the landing's continuous light. Absolute and
-   behind its section's content; it fades to transparent at every edge, so
-   blooms overlap across sections with no seams. --b sets the strength (0..1);
-   keep text-bearing areas off the bright core (DESIGN.md §2.4). */
-.bloom {
-  position: absolute;
-  z-index: -1;
-  pointer-events: none;
-  border-radius: 9999px;
-  /* A Gaussian falloff sampled every 10%: no kinks, so no visible rings or
-     edges where the light fades over a flat dark area. */
-  background: radial-gradient(closest-side,
-    rgb(205 205 205 / calc(var(--b, 1) * 1.000)) 0%,
-    rgb(205 205 205 / calc(var(--b, 1) * 0.969)) 10%,
-    rgb(205 205 205 / calc(var(--b, 1) * 0.880)) 20%,
-    rgb(205 205 205 / calc(var(--b, 1) * 0.749)) 30%,
-    rgb(205 205 205 / calc(var(--b, 1) * 0.597)) 40%,
-    rgb(205 205 205 / calc(var(--b, 1) * 0.442)) 50%,
-    rgb(205 205 205 / calc(var(--b, 1) * 0.301)) 60%,
-    rgb(205 205 205 / calc(var(--b, 1) * 0.184)) 70%,
-    rgb(205 205 205 / calc(var(--b, 1) * 0.095)) 80%,
-    rgb(205 205 205 / calc(var(--b, 1) * 0.035)) 90%,
-    rgb(205 205 205 / calc(var(--b, 1) * 0.000)) 100%);
-}
-
 
 /* --------------------------------------------------- liquid buttons -- */
 
@@ -424,12 +454,80 @@ select {
 .lift:hover { scale: 1.04; }
 .lift:active { scale: 0.97; transition-duration: 0.12s; }
 
+/* ----------------------------------------------- landing glass -- */
+
+/* The landing's cards and buttons are clear drops of glass over the moving sky:
+   no outline, only a glint at two corners and soft shade inside. GlassLens.tsx
+   adds the bend at the edge where the browser can draw it. The signed-in app keeps
+   the glass above. */
+.landing-glass {
+  --see: blur(1.5px) brightness(0.62);
+  --glint: radial-gradient(70% 60% at 26% 4%, rgb(255 255 255 / 0.11), transparent), radial-gradient(55% 45% at 78% 98%, rgb(255 255 255 / 0.11), transparent);
+  --glass-rim: linear-gradient(140deg, rgb(255 255 255 / 0.50), rgb(255 255 255 / 0.08) 20%, rgb(255 255 255 / 0.03) 45%, rgb(255 255 255 / 0.03) 60%, rgb(255 255 255 / 0.08) 82%, rgb(255 255 255 / 0.50));
+}
+.landing-glass :is(.glass, .glass-hero, .btn-solid, .btn-frost) {
+  border-color: transparent;
+  text-shadow: none;
+  box-shadow: 0 18px 40px -18px rgb(0 0 0 / 0.5), inset 10px 12px 22px -16px rgb(255 255 255 / 0.07), inset -10px -14px 24px -14px rgb(0 0 0 / 0.35);
+  -webkit-backdrop-filter: blur(7px) var(--see);
+  backdrop-filter: blur(7px) var(--see);
+}
+.landing-glass :is(.glass, .glass-hero) {
+  background:
+    radial-gradient(60% 34px at 26% 6px, rgb(255 255 255 / 0.11), transparent),
+    radial-gradient(50% 26px at 78% calc(100% - 6px), rgb(255 255 255 / 0.11), transparent),
+    linear-gradient(var(--g-tint, transparent), var(--g-tint, transparent)),
+    rgb(12 12 14 / 0.4);
+}
+.landing-glass :is(.glass-up, .glass-down, .glass-warn, .glass-paper) {
+  --g-tint: rgb(var(--tint) / 0.10);
+  --g-rim: linear-gradient(140deg, rgb(var(--tint) / 0.7), rgb(var(--tint) / 0.16) 22%, rgb(var(--tint) / 0.06) 50%, rgb(var(--tint) / 0.16) 80%, rgb(var(--tint) / 0.6));
+}
+.landing-glass :is(.btn-solid, .btn-frost) {
+  position: relative;
+  color: var(--fg);
+  background: var(--glint), var(--drop, rgb(12 12 14 / 0.4));
+  transition: scale 0.7s linear(0, 0.32 8%, 0.86 18%, 1.13 28%, 1.1 36%, 0.97 50%, 0.985 62%, 1.006 76%, 1), background-color 0.3s;
+}
+.landing-glass .btn-solid { --drop: rgb(255 255 255 / 0.17); }
+.landing-glass .btn-solid:hover { --drop: rgb(255 255 255 / 0.24); }
+.landing-glass .btn-frost:hover { --drop: rgb(255 255 255 / 0.12); }
+.landing-glass :is(.btn-solid, .btn-frost):active { scale: 1.05 0.92; transform: none; transition-duration: 0.12s, 0.3s; }
+.landing-glass :is(.btn-solid, .btn-frost)::after {
+  content: "";
+  position: absolute;
+  inset: -1px;
+  padding: 1px;
+  border-radius: inherit;
+  background: var(--glass-rim);
+  -webkit-mask: linear-gradient(#000 0 0) content-box, linear-gradient(#000 0 0);
+  -webkit-mask-composite: xor;
+  mask-composite: exclude;
+  pointer-events: none;
+}
+/* Less transparency, or no blur: solid cards, and buttons that still stand out from them. */
+@supports not ((backdrop-filter: blur(1px)) or (-webkit-backdrop-filter: blur(1px))) {
+  .landing-glass :is(.glass, .glass-hero, .btn-frost) { background: var(--ink-2); }
+  .landing-glass .btn-solid { background: var(--line-strong); }
+}
+@media (prefers-reduced-transparency: reduce) {
+  .landing-glass :is(.glass, .glass-hero, .btn-solid, .btn-frost) { -webkit-backdrop-filter: none; backdrop-filter: none; }
+  .landing-glass :is(.glass, .glass-hero, .btn-frost) { background: var(--ink-2); }
+  .landing-glass .btn-solid { background: var(--line-strong); }
+}
+
 /* ---------------------------------------------------- landing hero -- */
 
 /* Darkens only the area behind the hero copy, so text stays AA when the
    video's bright band passes behind it. The rest of the video is untouched. */
 .hero-scrim {
   background: radial-gradient(ellipse 62% 30% at 50% 68%, rgb(0 0 0 / 0.62), rgb(0 0 0 / 0.35) 55%, transparent 100%);
+}
+/* On a short phone the copy sits higher and closer to the star, so its shade does too. */
+@media (max-width: 767px) and (max-height: 760px) {
+  .hero-scrim {
+    background: radial-gradient(ellipse 95% 26% at 50% 44%, rgb(0 0 0 / 0.66), rgb(0 0 0 / 0.42) 60%, transparent 100%);
+  }
 }
 
 /* Hero headline: the italic serif word, in grey. */
@@ -470,19 +568,29 @@ select {
 /* ---------------------------------------------------------------- silver -- */
 
 /* Display sizes and the hero figure only. Darkest stop is 7.3:1 on ink-0. */
-.text-silver {
+.text-silver, .silver-line {
   background: linear-gradient(180deg, #FFFFFF 0%, #E4E4E4 45%, #A3A3A3 100%);
   -webkit-background-clip: text;
   background-clip: text;
   color: transparent;
+}
+.text-silver, .silver-lines {
   text-shadow: none;
   filter: drop-shadow(0 2px 6px rgb(0 0 0 / 0.45));
 }
+/* Safari leaves a part that moves by itself out of its parent's gradient, and the words
+   stay transparent. So where lines come in one by one, each has its own piece of the silver. */
+.silver-line {
+  background-size: 100% calc(var(--lines, 1) * 100%);
+  background-position: 0 calc(var(--line, 0) / max(1, var(--lines, 1) - 1) * 100%);
+}
 @media (forced-colors: active) {
-  .text-silver { background: none; color: CanvasText; filter: none; }
+  .text-silver, .silver-lines { background: none; color: CanvasText; filter: none; }
+  .silver-line { background: none; color: CanvasText; }
 }
 
 /* Skeleton placeholder used while data loads. */
+:where(.skeleton) { height: 0.75rem; } /* no weight, so any height class wins */
 .skeleton {
   background: rgb(255 255 255 / 0.06);
   border-radius: 8px;
@@ -521,6 +629,12 @@ select {
 .spinner-ring--base { animation-duration: 3.2s; }
 @keyframes spinner-orbit { to { transform: rotate(1turn); } }
 
+/* A price that just changed (ui/Price.tsx): its digits flash, then fade back to their own colour. */
+[data-tick] { animation: price-tick 600ms ease-out; }
+[data-tick='up'] { --tick: var(--green); }
+[data-tick='down'] { --tick: var(--red); }
+@keyframes price-tick { from { color: var(--tick); } }
+
 /* Hard requirement: honour reduced motion everywhere. */
 @media (prefers-reduced-motion: reduce) {
   *,
@@ -528,9 +642,11 @@ select {
   *::after {
     animation-duration: 0.01ms !important;
     animation-iteration-count: 1 !important;
-    transition-duration: 0.01ms !important;
+    transition-duration: 0s !important; /* any longer, and every style change on the page waits a frame */
     scroll-behavior: auto !important;
   }
+  /* No fade: the colour stays for a second, then goes. */
+  [data-tick] { animation: price-tick 1s step-end !important; }
   /* The duration clamp above keeps delays, which would hold these hidden. */
   .appear, .lift { animation: none !important; transition: none !important; }
 }
@@ -542,3 +658,10 @@ select {
   color: #F2F2F2;
   box-shadow: inset 0 1px 0 rgb(255 255 255 / 0.18);
 }
+
+/* The night deepens behind the landing's star map and lifts again below it. It fades out
+   past both edges of the section, so there's no band (DESIGN.md §2.4). */
+.landing-night { background: linear-gradient(180deg, transparent, rgb(11 11 12 / 0.72) 22%, rgb(11 11 12 / 0.72) 80%, transparent); }
+.landing-sky { --night: rgb(13 13 14 / 0.94); }
+/* The video's star trails would pass for some of the trails here, so the night is as wide as the screen. */
+.sky-night--landing { border-image: linear-gradient(180deg, transparent, var(--night) 10rem, var(--night) calc(100% - 5rem), transparent) fill 0 / 0 / 22rem 100vw 5rem; }

@@ -4,6 +4,7 @@ import { useEffect, useRef } from 'react';
 import {
   createChart, ColorType, IChartApi, LineSeries, AreaSeries, LineStyle, PriceScaleMode, Time, type AutoscaleInfo,
 } from 'lightweight-charts';
+import { chartSummary } from '../../lib/chartSummary';
 import { formatCompact, formatPct } from '../../lib/format';
 import { cssVar, withAlpha } from '../../lib/theme';
 import type { Curve } from '../../types/backtest';
@@ -147,5 +148,6 @@ export default function EquityChart({
     };
   }, [equity, buyHold, drawdown, interval, height, showBuyHold]);
 
-  return <div ref={containerRef} style={{ height }} className="w-full" />;
+  const summary = chartSummary('The strategy', toSeries(equity, interval).map(({ time, value }) => ({ time, low: value, high: value, close: value })));
+  return <div ref={containerRef} role="figure" aria-label={summary ?? 'Strategy value over time'} style={{ height }} className="w-full" />;
 }

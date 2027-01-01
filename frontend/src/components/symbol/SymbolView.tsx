@@ -3,29 +3,28 @@
 import clsx from 'clsx';
 import { useSearchParams } from 'next/navigation';
 import { useEffect, useMemo, useState } from 'react';
-import TradingDeskSection from '@/components/agents/TradingDeskSection';
-import BacktestSection from '@/components/backtest/BacktestSection';
-import DeepAnalysisSection from '@/components/intel/DeepAnalysisSection';
 import NewsIntelPanel from '@/components/intel/NewsIntelPanel';
 import { rememberSymbol } from '@/components/shell/CommandPalette';
 import { Button } from '@/components/ui/Button';
 import { Change } from '@/components/ui/Change';
-import { DataChip, ErrorState, LoadingBlock, Skeleton } from '@/components/ui/States';
+import { Price } from '@/components/ui/Price';
+import { DataChip, ErrorState, LoadingBlock, Skeleton, StaleNote } from '@/components/ui/States';
 import { LinkTabs } from '@/components/ui/Tabs';
 import { useToast } from '@/components/ui/Toast';
 import { usePortfolio } from '@/context/PortfolioContext';
 import { errorMessage } from '@/lib/api';
-import { formatMoney } from '@/lib/format';
+import { HUNDREDTHS, UNAVAILABLE, priceDigits } from '@/lib/format';
 import { useNow } from '@/lib/browser';
-import { describe, normalizeQuote, useFxRate } from '@/lib/instrument';
-import { exchangeFor, sessionState } from '@/lib/sessions';
-import { sizeByRisk } from '@/lib/sizing';
-import { useApi } from '@/lib/useApi';
-import { addToWatchlist, removeFromWatchlist } from '@/lib/watchlist';
-import type { Quote, Watchlist } from '@/types/api';
+import { describe, normalizeQuote, priceTime, useFxRate } from '@/lib/instrument';
+import { exchangesOf, stockSession } from '@/lib/sessions';
+import { sizeForBook } from '@/lib/sizing';
+import { isFirst, useApi } from '@/lib/useApi';
+import { addToWatchlist, removeFromWatchlist, useWatchlists } from '@/lib/watchlist';
+import type { Quote } from '@/types/api';
 import type { Failed, NewsIntel } from '@/types/intel';
 import type { MlInsights, QuantSignals } from '@/types/quant';
 import { ChartPanel } from './ChartPanel';
+import { BacktestTab, DeskTab, FundamentalsTab } from './LazyTabs';
 import { OrderTicket } from './OrderTicket';
 import { KeyStats, PlanDetail, PlanSummary } from './PlanPanels';
 
@@ -39,16 +38,14 @@ const TABS = [
 ] as const;
 type TabId = (typeof TABS)[number]['id'];
 
-function Session({ symbol }: { symbol: string }) {
+function Session({ symbol, tradedAt }: { symbol: string; tradedAt?: number | null }) {
   const now = useNow();
-  const ex = exchangeFor(symbol);
-  if (!now || !ex) return null;
-  const label = ex === 'crypto' ? { open: true, text: 'Trading 24/7' }
-    : (() => { const s = sessionState(ex, now); return { open: s.open, text: `${ex.name} ${s.open ? 'open' : 'closed'}` }; })();
+  const session = now && stockSession(symbol, tradedAt, now);
+  if (!session) return null;
   return (
-    <span className={clsx('inline-flex items-center gap-1.5 text-caption', label.open ? 'text-up' : 'text-fg-2')}>
-      <span aria-hidden="true" className={clsx('h-1.5 w-1.5 rounded-full', label.open ? 'bg-up' : 'border border-fg-3')} />
-      {label.text}
+    <span className="inline-flex items-center gap-1.5 text-caption text-fg-2">
+      <span aria-hidden="true" className={clsx('h-1.5 w-1.5 rounded-full', session.open ? 'bg-fg' : 'border border-fg-3')} />
+      {session.text}
     </span>
   );
 }
@@ -60,13 +57,16 @@ export function SymbolView({ symbol }: { symbol: string }) {
   const info = describe(symbol);
   const fractional = info.assetClass === 'Crypto';
 
-  const quoteApi = useApi<Quote>(`/api/quote?symbol=${enc}`, { refreshMs: 30_000 });
+  const quoteApi = useApi<Quote>(`/api/quote?symbol=${enc}`, { refreshMs: 30_000, markets: exchangesOf([symbol]) });
   const quantApi = useApi<QuantSignals>(`/api/quant-signals?symbol=${enc}`);
   const mlApi = useApi<MlInsights>(tab === 'plan' ? `/api/ml-insights?symbol=${enc}` : null);
   const newsApi = useApi<NewsIntel | Failed>(tab === 'news' ? `/api/news-intel?symbol=${enc}` : null);
 
-  const { profile, book } = usePortfolio();
+  const { profile, book, loading: bookLoading } = usePortfolio();
   const { price, currency } = normalizeQuote(quoteApi.data);
+  // Plan levels and key stats come as the exchange quotes them, which is pence for a London stock.
+  const quotedIn = quoteApi.data?.currency ?? null;
+  const unit = quotedIn && HUNDREDTHS[quotedIn] ? 0.01 : 1;
   const base = book?.account.currency ?? null;
   const fx = useFxRate(quoteApi.data ? currency : null, base);
   const toast = useToast();
@@ -76,16 +76,30 @@ export function SymbolView({ symbol }: { symbol: string }) {
   useEffect(() => { rememberSymbol(symbol); }, [symbol]);
 
   const levels = quantApi.data?.levels;
-  const size = useMemo(() => {
-    if (!book || !profile || !levels?.entry || !levels.stop_loss || !fx) return null;
-    const invested = book.positions.reduce((s, p) => s + Number(p.market_value ?? p.cost_basis), 0);
-    return sizeByRisk({
-      equityBase: Number(book.cash) + invested, cashBase: Number(book.cash),
-      riskPct: Number(profile.risk_per_trade_pct), entry: levels.entry, stop: levels.stop_loss, fx, fractional,
-    });
-  }, [book, profile, levels, fx, fractional]);
+  const riskPct = profile ? Number(profile.risk_per_trade_pct) : null;
+  const size = useMemo(
+    () => sizeForBook({ book, riskPct, entry: levels?.entry, stop: levels?.stop_loss, fx: fx.rate && fx.rate * unit, fractional }),
+    [book, riskPct, levels, fx.rate, unit, fractional],
+  );
 
-  const listsApi = useApi<{ watchlists: Watchlist[] }>('/api/watchlists');
+  const sizing = !quoteApi.data || (!(book && profile) && bookLoading) || Boolean(currency && base && fx.rate === null && !fx.failed);
+
+  // Portfolio's New paper order links here with ?order=1. The ticket opens once, when it can start from a price and
+  // the plan's stop, and the address forgets it, so a reload or Back doesn't open it again.
+  const orderLink = params.get('order') === '1' && price !== null && !isFirst(quantApi);
+  const [linked, setLinked] = useState(false);
+  if (orderLink !== linked) {
+    setLinked(orderLink);
+    if (orderLink) setTicketOpen(true);
+  }
+  useEffect(() => {
+    if (!orderLink) return;
+    const url = new URL(window.location.href);
+    url.searchParams.delete('order');
+    window.history.replaceState(null, '', url);
+  }, [orderLink]);
+
+  const listsApi = useWatchlists();
   const holding = (listsApi.data?.watchlists ?? []).filter((w) => w.symbols.includes(symbol)).map((w) => w.id);
 
   const toggleWatch = async () => {
@@ -117,7 +131,9 @@ export function SymbolView({ symbol }: { symbol: string }) {
       <header className="glass flex flex-col gap-4 rounded-2xl p-5 md:p-6">
         <div className="flex flex-wrap items-center gap-x-3 gap-y-1">
           <h1 className="ticker text-h4">{symbol}</h1>
-          {q?.shortName && q.shortName !== symbol && <span className="text-body-sm text-fg-2">{q.shortName}</span>}
+          {/* The name has a line of its own on a phone, so its length never moves what's below. */}
+          {q ? q.shortName && q.shortName !== symbol && <span className="order-last basis-full text-body-sm text-fg-2 md:order-none md:basis-auto">{q.shortName}</span>
+            : !unknown && <span className="order-last flex h-5 basis-full items-center md:order-none md:basis-auto"><Skeleton className="w-44" /></span>}
           <span className="pill text-fg-2">{info.assetClass}</span>
           {(info.exchange || q) && (
             <span className="text-caption text-fg-3">{[info.exchange, q ? currency : null].filter(Boolean).join(' · ')}</span>
@@ -129,20 +145,22 @@ export function SymbolView({ symbol }: { symbol: string }) {
         ) : (
           <div className="flex flex-wrap items-end justify-between gap-4">
             <div className="flex flex-col gap-1.5">
-              {q ? (
+              {q && price === null ? <p className="text-h3 text-warn">{UNAVAILABLE}</p> : q ? (
                 <div className="flex flex-wrap items-baseline gap-x-3 gap-y-1">
-                  <span className="text-silver text-figure tabular md:text-[56px] md:leading-[60px]" aria-live="off">{formatMoney(price, currency)}</span>
+                  <Price value={price} currency={currency} announce className="text-silver text-figure tabular md:text-[56px] md:leading-[60px]" />
                   <Change pct={q.regularMarketChangePercent}
                           amount={price != null && q.previousClose ? price - normalizeQuote({ ...q, regularMarketPrice: q.previousClose }).price! : null}
-                          currency={currency} className="text-body" />
+                          currency={currency} digits={price != null ? priceDigits(price) : undefined} className="basis-full text-body md:basis-auto" />
                 </div>
-              ) : <Skeleton className="h-9 w-56" />}
-              <div className="flex flex-wrap items-center gap-3">
-                <Session symbol={symbol} />
-                {q && <DataChip stale={q.stale}>{q.stale ? 'Stale price, provider unavailable' : `Yahoo · ${info.delay}`}</DataChip>}
+              ) : <div className="flex h-[72px] items-center md:h-[60px]"><Skeleton className="h-9 w-56" /></div>}
+              <div className="flex min-h-[22px] flex-wrap items-center gap-3">
+                <Session symbol={symbol} tradedAt={q?.regularMarketTime} />
+                {/* Once a refresh has failed the price is older than its usual delay, and the note below says from when. */}
+                {q && (q.stale || !quoteApi.error) && <DataChip stale={q.stale}>{q.stale ? `Old price${priceTime(q) ? `, from ${priceTime(q)}` : ''}` : `Yahoo · ${info.delay}`}</DataChip>}
               </div>
+              <StaleNote state={quoteApi} />
             </div>
-            <div className="flex gap-2">
+            <div className="flex w-full flex-wrap gap-2 lg:w-auto [&>button]:grow [&>button]:px-3 sm:[&>button]:grow-0 sm:[&>button]:px-5">
               <Button variant="secondary" onClick={toggleWatch} loading={watching} disabled={!listsApi.data && !listsApi.error}>
                 {holding.length ? 'Remove from watchlist' : 'Add to watchlist'}
               </Button>
@@ -152,36 +170,49 @@ export function SymbolView({ symbol }: { symbol: string }) {
         )}
       </header>
 
-      <LinkTabs label="Symbol sections"
+      <LinkTabs label="Symbol sections" exact
                 tabs={TABS.map((t) => ({ href: t.id === 'overview' ? `/s/${enc}` : `/s/${enc}?tab=${t.id}`, label: t.label }))} />
 
       {!unknown && (
         <div className="min-h-[50vh]">
           {tab === 'overview' && (
             <div className="grid grid-cols-1 gap-4 lg:grid-cols-[minmax(0,1fr)_360px]">
-              <ChartPanel symbol={symbol} levels={levels} />
+              <ChartPanel symbol={symbol} currency={quotedIn} levels={levels} />
               <div className="flex flex-col gap-4">
-                {quantApi.loading && !quantApi.data ? <LoadingBlock lines={7} label="Loading trade plan" /> : (
-                  <PlanSummary quant={quantApi.data} currency={currency} size={size} baseCurrency={base ?? currency}
-                               riskPct={profile ? Number(profile.risk_per_trade_pct) : null}
-                               onTrade={() => setTicketOpen(true)} canTrade={Boolean(q && price !== null)} fractional={fractional} />
+                <StaleNote state={quantApi} />
+                {quantApi.error && !quantApi.data ? (
+                  <ErrorState error={quantApi.error} title="Couldn't load the trade plan" onRetry={quantApi.reload} />
+                ) : (
+                  <PlanSummary quant={quantApi.data} loading={quantApi.loading && !quantApi.data} currency={quotedIn} size={size} sizing={sizing} baseCurrency={base ?? currency}
+                               riskPct={riskPct}
+                               onTrade={() => setTicketOpen(true)} canTrade={Boolean(q && price !== null)} assetClass={info.assetClass} />
                 )}
-                <KeyStats quote={q ? { ...q, previousClose: q.previousClose } : undefined} currency={currency} />
+                <KeyStats symbol={symbol} quote={q} currency={quotedIn} />
               </div>
             </div>
           )}
           {tab === 'plan' && (
             quantApi.loading && !quantApi.data ? <LoadingBlock lines={8} label="Loading plan" />
-              : quantApi.error ? <ErrorState error={quantApi.error} onRetry={quantApi.reload} />
-              : <PlanDetail quant={quantApi.data} ml={mlApi.data} currency={currency} />
+              : quantApi.error && !quantApi.data ? <ErrorState error={quantApi.error} onRetry={quantApi.reload} />
+              : (
+                <div className="flex flex-col gap-4">
+                  <StaleNote state={quantApi} />
+                  <PlanDetail quant={quantApi.data} ml={mlApi} currency={quotedIn} />
+                </div>
+              )
           )}
-          {tab === 'desk' && <TradingDeskSection symbol={symbol} currency={currency} />}
-          {tab === 'backtest' && <BacktestSection symbol={symbol} currency={currency} />}
-          {tab === 'fundamentals' && <DeepAnalysisSection symbol={symbol} currency={currency} />}
+          {tab === 'desk' && <DeskTab symbol={symbol} />}
+          {tab === 'backtest' && <BacktestTab symbol={symbol} currency={currency} />}
+          {tab === 'fundamentals' && <FundamentalsTab symbol={symbol} currency={currency} />}
           {tab === 'news' && (
             newsApi.loading && !newsApi.data ? <LoadingBlock lines={6} label="Loading news" />
-              : newsApi.error ? <ErrorState error={newsApi.error} onRetry={newsApi.reload} />
-              : <NewsIntelPanel data={newsApi.data} />
+              : newsApi.error && !newsApi.data ? <ErrorState error={newsApi.error} onRetry={newsApi.reload} />
+              : (
+                <div className="flex flex-col gap-4">
+                  <StaleNote state={newsApi} />
+                  <NewsIntelPanel data={newsApi.data} />
+                </div>
+              )
           )}
         </div>
       )}
@@ -189,8 +220,9 @@ export function SymbolView({ symbol }: { symbol: string }) {
       <p className="text-caption text-fg-3 lg:hidden">Paper trading. Educational, not investment advice.</p>
 
       <OrderTicket open={ticketOpen} onClose={() => setTicketOpen(false)} symbol={symbol} price={price}
-                   currency={currency} fx={fx} suggested={size?.quantity ?? null}
-                   planStop={levels?.stop_loss ?? null} fractional={fractional} />
+                   delay={quoteApi.error || q?.stale ? null : info.delay} currency={currency} fx={fx} riskPct={riskPct}
+                   planStop={levels?.stop_loss && levels.side !== 'short' ? levels.stop_loss * unit : null} shortPlan={levels?.side === 'short'}
+                   fractional={fractional} />
     </div>
   );
 }

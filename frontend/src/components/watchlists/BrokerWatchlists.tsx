@@ -2,7 +2,7 @@
 
 import Link from 'next/link';
 import { useEffect } from 'react';
-import { ErrorState, LoadingBlock } from '@/components/ui/States';
+import { ErrorState, LoadingBlock, StaleNote } from '@/components/ui/States';
 import { SyncBadge } from '@/components/ui/SyncBadge';
 import { onBrokersChanged } from '@/lib/brokers';
 import { useApi } from '@/lib/useApi';
@@ -25,7 +25,8 @@ function detail(i: BrokerWatchlistItem): string {
  * user's own watchlists; brokers don't expose their app watchlists.
  */
 export function BrokerWatchlists() {
-  const { data, error, loading, reload } = useApi<{ lists: BrokerWatchlist[] }>('/api/brokers/watchlist');
+  const state = useApi<{ lists: BrokerWatchlist[] }>('/api/brokers/watchlist');
+  const { data, error, loading, reload } = state;
   // A broker login finishing in its own tab refreshes this one.
   useEffect(() => onBrokersChanged(reload), [reload]);
 
@@ -35,6 +36,7 @@ export function BrokerWatchlists() {
         <h2 id="broker-wl-h" className="text-h4">From your brokers</h2>
         <span className="text-caption text-fg-3">Read-only · live holdings and today&apos;s positions</span>
       </div>
+      <StaleNote state={state} />
 
       {loading && !data ? <LoadingBlock lines={3} label="Loading broker watchlists" />
         : error && !data ? <ErrorState error={error} title="Couldn't load your broker watchlists" onRetry={reload} />

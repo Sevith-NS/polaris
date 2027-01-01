@@ -1,45 +1,33 @@
 // Shared formatting + palette helpers for the intelligence panels.
+import { formatMoney, formatNumber, UNAVAILABLE } from '@/lib/format';
 
-export const fmtPrice = (val: number | null | undefined, currency = 'USD') =>
-  val === null || val === undefined
-    ? '–'
-    : new Intl.NumberFormat(currency === 'INR' ? 'en-IN' : 'en-US', {
-        style: 'currency',
-        currency,
-      }).format(val);
+export const fmtPrice = (val: number | null | undefined, currency: string | null) => formatMoney(val, currency);
 
-/** Large statement figures: ₹ Cr / L Cr for INR, $B/$M elsewhere. */
-export const fmtBig = (val: number | null | undefined, currency = 'USD') => {
-  if (val === null || val === undefined) return '–';
+/**
+ * Large statement figures in the currency they were reported in: crore and lakh
+ * crore for rupees, M, B and T for the rest. No symbol when the currency isn't known.
+ */
+export const fmtBig = (val: number | null | undefined, currency: string | null = 'USD') => {
+  if (val === null || val === undefined) return UNAVAILABLE;
   const abs = Math.abs(val);
+  const sign = `${val < 0 ? '−' : ''}${currency ? formatMoney(0, currency, 0).replace('0', '') : ''}`;
   if (currency === 'INR') {
-    if (abs >= 1e12) return `₹${(val / 1e12).toFixed(2)} L Cr`;
-    if (abs >= 1e7) return `₹${Math.round(val / 1e7).toLocaleString('en-IN')} Cr`;
-    return `₹${Math.round(val).toLocaleString('en-IN')}`;
+    if (abs >= 1e12) return `${sign}${formatNumber(abs / 1e12, 2, currency)} L Cr`;
+    if (abs >= 1e7) return `${sign}${formatNumber(abs / 1e7, 0, currency)} Cr`;
+    return `${sign}${formatNumber(abs, 0, currency)}`;
   }
-  if (abs >= 1e12) return `$${(val / 1e12).toFixed(2)}T`;
-  if (abs >= 1e9) return `$${(val / 1e9).toFixed(2)}B`;
-  if (abs >= 1e6) return `$${(val / 1e6).toFixed(1)}M`;
-  return `$${Math.round(val).toLocaleString('en-US')}`;
+  if (abs >= 1e12) return `${sign}${formatNumber(abs / 1e12, 2, 'USD')}T`;
+  if (abs >= 1e9) return `${sign}${formatNumber(abs / 1e9, 2, 'USD')}B`;
+  if (abs >= 1e6) return `${sign}${formatNumber(abs / 1e6, 1, 'USD')}M`;
+  return `${sign}${formatNumber(abs, 0, 'USD')}`;
 };
 
 export const stanceColor = (stance: string | null | undefined) =>
   stance === 'bullish' ? 'var(--green)' : stance === 'bearish' ? 'var(--red)' : 'var(--fg-2)';
 
-export const gradeColor = (grade: string | undefined) => {
-  if (!grade) return 'var(--fg-3)';
-  if (grade.startsWith('A')) return 'var(--green)';
-  if (grade === 'B') return 'var(--fg-2)';
-  if (grade === 'C') return 'var(--fg-2)';
-  return 'var(--red)';
-};
-
-export const PHASE_LABELS: Record<string, string> = {
-  markup: 'Markup · uptrend',
-  markdown: 'Markdown · downtrend',
-  accumulation: 'Accumulation · basing',
-  distribution: 'Distribution · topping',
-  transition: 'Transition · no regime',
+/** The phases of a trend in everyday words. */
+export const PHASE_WORDS: Record<string, string> = {
+  markup: 'Uptrend', markdown: 'Downtrend', accumulation: 'Basing', distribution: 'Topping', transition: 'No clear trend',
 };
 
 export const phaseColor = (phase: string | null | undefined) =>

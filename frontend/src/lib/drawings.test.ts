@@ -13,9 +13,10 @@ import type { UTCTimestamp } from 'lightweight-charts';
 import {
   Drawing, Projector,
   distToSegment, drawingsStorageKey, hitTestDrawing, hitTestDrawings,
-  logicalToTime, medianSpacing, rayEndpoint, sanitizeDrawings,
-  timeToLogical, timeToUnix,
+  loadDrawings, logicalToTime, medianSpacing, rayEndpoint, restoreDrawings, sanitizeDrawings,
+  saveDrawings, timeToLogical, timeToUnix, whileOpen,
 } from './drawings';
+import { setStorageUser } from './browser';
 
 const DAY = 86400;
 
@@ -187,4 +188,36 @@ test('storage keys scope drawings to a normalized symbol', () => {
   assert.equal(drawingsStorageKey('reliance.ns'), drawingsStorageKey('  RELIANCE.NS '));
   assert.notEqual(drawingsStorageKey('AAPL'), drawingsStorageKey('MSFT'));
   assert.notEqual(drawingsStorageKey('AAPL'), drawingsStorageKey(undefined));
+});
+
+// ------------------------------------------------------------------- undo
+
+const line = (id: string): Drawing => ({ id, type: 'hline', points: [{ t: 1, p: 100 }] });
+
+test('undo brings back exactly what was cleared, for that symbol only, with no chart open', () => {
+  const kept = new Map<string, string>();
+  const localStorage = { getItem: (k: string) => kept.get(k) ?? null, setItem: (k: string, v: string) => kept.set(k, v), removeItem: (k: string) => kept.delete(k) };
+  Object.assign(globalThis, { window: { localStorage } });
+  try {
+    setStorageUser('u1');
+    const [tcs, aapl] = [drawingsStorageKey('TCS.NS'), drawingsStorageKey('AAPL')];
+    const before = [line('a'), line('b')];
+    saveDrawings(tcs, before);
+    saveDrawings(aapl, [line('x')]);
+    saveDrawings(tcs, []);
+    restoreDrawings(tcs, before);
+    assert.deepEqual(loadDrawings(tcs), before);
+    assert.deepEqual(loadDrawings(aapl), [line('x')]);
+  } finally {
+    Reflect.deleteProperty(globalThis, 'window');
+  }
+});
+
+test('undo goes to the chart that is open on that symbol, and to no other', () => {
+  const seen: string[] = [];
+  const closeTcs = whileOpen('tcs', (old) => seen.push(`tcs ${old.length}`));
+  const closeAapl = whileOpen('aapl', () => seen.push('aapl'));
+  restoreDrawings('tcs', [line('a'), line('b')]);
+  assert.deepEqual(seen, ['tcs 2']);
+  closeTcs(); closeAapl();
 });

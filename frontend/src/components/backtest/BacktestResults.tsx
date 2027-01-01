@@ -4,13 +4,20 @@ import { useState, type ReactNode } from 'react';
 import clsx from 'clsx';
 import { ArrowDownRight, ArrowUpRight, Layers, ListOrdered, Ruler, TrendingUp } from '@/components/ui/icons';
 import { Change } from '@/components/ui/Change';
+import { ScrollX } from '@/components/ui/ScrollX';
 import type { BacktestResult, MonthlyRow, Num, TradeRow } from '../../types/backtest';
-import { money, num, pct, ratio, shortDate, signedPct, toneFor } from '../../lib/backtest';
-import { formatNumber } from '../../lib/format';
+import { dateRange, exitWords, money, num, pct, ratio, shortDate, signedPct, toneFor } from '../../lib/backtest';
+import { formatMoney, formatNumber, formatPct, formatShare, UNAVAILABLE } from '../../lib/format';
+import { Blank } from '../intel/Blank';
 import EquityChart from './EquityChart';
 import { tint } from '../../lib/theme';
 
 /* ------------------------------------------------------------------ atoms */
+
+const NONE = 'None';
+
+/** A table cell: the figure, or an empty cell when it isn't known. */
+const cell = (v: Num | undefined, text: string) => (v === null || v === undefined ? <Blank /> : text);
 
 const asPct = (v: Num) => (v === null || v === undefined ? null : v * 100);
 
@@ -28,10 +35,11 @@ function Stat({ label, children }: { label: string; children: ReactNode }) {
  * positive return that lost to buy and hold is not a win, so the headline is
  * the comparison, not the return.
  */
-function Verdict({ result, currency }: { result: BacktestResult; currency: string }) {
+function Verdict({ result, currency }: { result: BacktestResult; currency: string | null }) {
   const s = result.summary;
   const gap = s.alpha_cagr;
-  const headline = gap === null || gap === undefined || s.bh_cagr === null || s.bh_cagr === undefined
+  const headline = !s.n_trades ? 'The strategy never traded.'
+    : gap === null || gap === undefined || s.bh_cagr === null || s.bh_cagr === undefined
     ? 'There is no buy and hold comparison for this range.'
     : gap > 0.0005 ? `The strategy beat buy and hold by ${formatNumber(gap * 100, 1)} points a year.`
     : gap < -0.0005 ? `Buy and hold did better, by ${formatNumber(-gap * 100, 1)} points a year.`
@@ -41,21 +49,25 @@ function Verdict({ result, currency }: { result: BacktestResult; currency: strin
       <div className="flex flex-wrap items-center gap-x-3 gap-y-1">
         <span className="rounded-md border border-warn/50 bg-warn/10 px-1.5 py-0.5 text-micro uppercase text-warn">In-sample</span>
         <span className="text-caption text-fg-3">
-          {shortDate(s.start)} to {shortDate(s.end)} · {num(s.years, 1)} years · {formatNumber(result.bars, 0)} bars
+          {dateRange(s.start, s.end)} · {num(s.years, 1)} years · {formatNumber(result.bars, 0)} bars
         </span>
       </div>
       <h3 id="bt-verdict" className="mt-3 text-h4 text-fg">{headline}</h3>
       <p className="mt-1 max-w-prose text-body-sm text-fg-2">
-        {money(s.initial, currency)} became {money(s.final, currency)} with the strategy, which was in the
-        market {pct(s.exposure, 0)} of the time.
+        {s.n_trades ? (
+          <>
+            {money(s.initial, currency)} became {money(s.final, currency)} with the
+            strategy{s.exposure !== null && `, which was in the market ${pct(s.exposure, 0)} of the time`}.
+          </>
+        ) : 'Its rules found nothing to trade in this range. Try a longer range, other parameters, or another strategy.'}
       </p>
       <dl className="mt-5 grid grid-cols-2 gap-x-4 gap-y-4 border-t border-line pt-4 sm:grid-cols-3 lg:flex lg:flex-wrap lg:divide-x lg:divide-line">
         <Stat label="Strategy, a year"><Change pct={asPct(s.cagr)} /></Stat>
         <Stat label="Buy and hold, a year"><Change pct={asPct(s.bh_cagr)} /></Stat>
         <Stat label="Worst drop"><Change pct={asPct(s.max_dd)} /></Stat>
         <Stat label="Buy and hold worst drop"><Change pct={asPct(s.bh_max_dd)} /></Stat>
-        <Stat label="Sharpe">{num(s.sharpe)}</Stat>
-        <Stat label="Trades">{s.n_trades} · {pct(s.win_rate, 0)} won</Stat>
+        <Stat label="Sharpe">{s.n_trades ? num(s.sharpe) : NONE}</Stat>
+        <Stat label="Trades">{!s.n_trades ? NONE : `${s.n_trades}${s.win_rate === null ? '' : ` · ${pct(s.win_rate, 0)} won`}`}</Stat>
       </dl>
       <p className="mt-4 text-caption text-fg-3">
         In-sample means these figures come from the same history the rules are judged on, so they flatter
@@ -65,15 +77,19 @@ function Verdict({ result, currency }: { result: BacktestResult; currency: strin
   );
 }
 
-function Line({ label, value, tone, title }: {
-  label: string; value: React.ReactNode; tone?: string; title?: string;
+/** `hint` explains the word in the open: a hover title never shows on a phone. */
+function Line({ label, value, tone, hint }: {
+  label: string; value: string; tone?: string; hint?: string;
 }) {
   return (
-    <div className="flex items-baseline justify-between gap-3 py-1" title={title}>
-      <span className="text-caption text-fg-3">{label}</span>
-      <span className={clsx('text-[12px] font-medium tabular', tone ?? 'text-fg')}>
-        {value}
-      </span>
+    <div className="py-1">
+      <div className="flex items-baseline justify-between gap-3">
+        <span className="text-caption text-fg-2">{label}</span>
+        <span className={clsx('text-right text-caption font-medium tabular', value === UNAVAILABLE || value === NONE ? 'text-fg-3' : tone ?? 'text-fg')}>
+          {value}
+        </span>
+      </div>
+      {hint && <p className="text-caption text-fg-3">{hint}</p>}
     </div>
   );
 }
@@ -100,10 +116,11 @@ const MONTHS = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun',
  * Colour scaled against the best and worst month in THIS run, not a fixed
  * range: a scale pinned to ±10% renders an intraday strategy's whole grid a
  * uniform grey, and one pinned to ±1% renders a decade of daily bars solid.
+ * It stops at half strength, so the white figures on top stay easy to read.
  */
 function monthTint(value: Num, extreme: number): string | undefined {
   if (value === null || value === undefined || !Number.isFinite(value)) return undefined;
-  const weight = Math.min(Math.abs(value) / (extreme || 1), 1) * 55 + 6;
+  const weight = Math.min(Math.abs(value) / (extreme || 1), 1) * 44 + 6;
   return tint(value >= 0 ? 'var(--green)' : 'var(--red)', Math.round(weight));
 }
 
@@ -117,7 +134,7 @@ function MonthlyGrid({ rows }: { rows: MonthlyRow[] }) {
   }, 0);
 
   return (
-    <div className="-mx-1 overflow-x-auto">
+    <ScrollX label="Monthly returns" className="-mx-1">
       <table className="w-full min-w-[640px] border-separate border-spacing-[2px] text-caption tabular">
         <thead>
           <tr className="text-fg-3">
@@ -138,20 +155,20 @@ function MonthlyGrid({ rows }: { rows: MonthlyRow[] }) {
                     className="rounded px-1 py-1 text-center text-fg"
                     style={{ background: monthTint(v, extreme) }}
                   >
-                    {typeof v === 'number' ? (v * 100).toFixed(1) : ''}
+                    {cell(v, formatNumber((v ?? 0) * 100, 1))}
                   </td>
                 );
               })}
               <td className={clsx('rounded border border-line px-1 py-1 text-center font-semibold',
                                   toneFor(row.total))}>
-                {typeof row.total === 'number' ? `${(row.total * 100).toFixed(1)}` : '–'}
+                {cell(row.total, formatNumber((row.total ?? 0) * 100, 1))}
               </td>
             </tr>
           ))}
         </tbody>
       </table>
       <p className="mt-1.5 px-1 text-caption text-fg-3">Figures are percent returns.</p>
-    </div>
+    </ScrollX>
   );
 }
 
@@ -160,7 +177,7 @@ function MonthlyGrid({ rows }: { rows: MonthlyRow[] }) {
 const PAGE = 25;
 
 function TradeTable({ trades, currency }: {
-  trades: { rows: TradeRow[]; total: number; truncated: boolean }; currency: string;
+  trades: { rows: TradeRow[]; total: number; truncated: boolean }; currency: string | null;
 }) {
   const [shown, setShown] = useState(PAGE);
   if (!trades.rows.length) {
@@ -171,20 +188,20 @@ function TradeTable({ trades, currency }: {
 
   return (
     <div>
-      <div className="overflow-x-auto">
-        <table className="w-full min-w-[680px] text-caption tabular">
+      <ScrollX label="Trades">
+        <table className="w-full min-w-[800px] text-caption tabular">
           <thead>
             <tr className="border-b border-line text-left text-caption text-fg-3">
               <th className="py-1.5 pr-2 font-normal">Side</th>
               <th className="py-1.5 pr-2 font-normal">Entry</th>
-              <th className="py-1.5 pr-2 text-right font-normal">Price</th>
+              <th className="py-1.5 pr-4 text-right font-normal">Price</th>
               <th className="py-1.5 pr-2 font-normal">Exit</th>
-              <th className="py-1.5 pr-2 text-right font-normal">Price</th>
+              <th className="py-1.5 pr-4 text-right font-normal">Price</th>
               <th className="py-1.5 pr-2 text-right font-normal">Bars</th>
-              <th className="py-1.5 pr-2 text-right font-normal" title="Return on the capital committed">Return</th>
+              <th className="py-1.5 pr-2 text-right font-normal">Return</th>
               <th className="py-1.5 pr-2 text-right font-normal">P&amp;L</th>
-              <th className="py-1.5 pr-2 text-right font-normal" title="Worst adverse excursion while open">MAE</th>
-              <th className="py-1.5 pr-2 text-right font-normal" title="Best favourable excursion while open">MFE</th>
+              <th className="py-1.5 pr-2 text-right font-normal">Worst while open</th>
+              <th className="py-1.5 pr-4 text-right font-normal">Best while open</th>
               <th className="py-1.5 font-normal">Exit reason</th>
             </tr>
           </thead>
@@ -193,32 +210,35 @@ function TradeTable({ trades, currency }: {
               <tr key={`${t.entry_time}-${i}`} className="border-b border-line/50">
                 <td className="py-1.5 pr-2">
                   <span className={t.direction > 0 ? 'text-up' : 'text-down'}>
-                    {t.direction > 0 ? 'LONG' : 'SHORT'}
+                    {t.direction > 0 ? 'Long' : 'Short'}
                   </span>
                 </td>
-                <td className="py-1.5 pr-2 text-fg-2">{shortDate(t.entry_time)}</td>
-                <td className="py-1.5 pr-2 text-right text-fg-2">{num(t.entry_price)}</td>
-                <td className="py-1.5 pr-2 text-fg-2">{shortDate(t.exit_time)}</td>
-                <td className="py-1.5 pr-2 text-right text-fg-2">{num(t.exit_price)}</td>
+                <td className="whitespace-nowrap py-1.5 pr-2 text-fg-2">{shortDate(t.entry_time)}</td>
+                <td className="py-1.5 pr-4 text-right text-fg-2">{formatMoney(t.entry_price, currency)}</td>
+                <td className="whitespace-nowrap py-1.5 pr-2 text-fg-2">{shortDate(t.exit_time)}</td>
+                <td className="py-1.5 pr-4 text-right text-fg-2">{formatMoney(t.exit_price, currency)}</td>
                 <td className="py-1.5 pr-2 text-right text-fg-3">{t.bars_held}</td>
                 <td className={clsx('py-1.5 pr-2 text-right font-semibold', toneFor(t.ret_pct))}>
-                  {t.ret_pct === null ? '–' : `${t.ret_pct > 0 ? '+' : ''}${t.ret_pct.toFixed(2)}%`}
+                  {cell(t.ret_pct, formatPct(t.ret_pct))}
                 </td>
                 <td className={clsx('py-1.5 pr-2 text-right', toneFor(t.pnl))}>
-                  {money(t.pnl, currency)}
+                  {cell(t.pnl, money(t.pnl, currency))}
                 </td>
                 <td className="py-1.5 pr-2 text-right text-down/80">
-                  {t.mae_pct === null ? '–' : `${t.mae_pct.toFixed(1)}%`}
+                  {cell(t.mae_pct, formatPct(t.mae_pct, 1))}
                 </td>
-                <td className="py-1.5 pr-2 text-right text-up/80">
-                  {t.mfe_pct === null ? '–' : `+${t.mfe_pct.toFixed(1)}%`}
+                <td className="py-1.5 pr-4 text-right text-up/80">
+                  {cell(t.mfe_pct, formatPct(t.mfe_pct, 1))}
                 </td>
-                <td className="py-1.5 text-caption text-fg-3">{t.exit_reason}</td>
+                <td className="py-1.5 text-caption text-fg-3">{exitWords(t.exit_reason)}</td>
               </tr>
             ))}
           </tbody>
         </table>
-      </div>
+      </ScrollX>
+      <p className="mt-2 text-caption text-fg-3">
+        Worst and best while open are the furthest the price went against the trade and for it before it closed.
+      </p>
       <div className="mt-2 flex items-center justify-between text-caption text-fg-3">
         <span>
           Showing {Math.min(shown, ordered.length)} of {trades.total}
@@ -228,7 +248,7 @@ function TradeTable({ trades, currency }: {
           <button
             type="button"
             onClick={() => setShown((s) => s + PAGE * 4)}
-            className="rounded-sm border border-white/25 px-2 py-1 text-fg-2 transition-colors hover:text-fg"
+            className="min-h-11 rounded-sm border border-white/25 px-3 py-1 text-fg-2 transition-colors hover:text-fg lg:min-h-0 lg:px-2"
           >
             Show more
           </button>
@@ -241,11 +261,17 @@ function TradeTable({ trades, currency }: {
 /* ---------------------------------------------------------------- report */
 
 export default function BacktestResults({ result, currency }: {
-  result: BacktestResult; currency: string;
+  result: BacktestResult; currency: string | null;
 }) {
   const s = result.summary;
   const e = result.extended;
-  const bench = e.benchmark;
+  // An index with too few days in common comes back as an empty object.
+  const bench = e.benchmark?.beta === undefined ? undefined : e.benchmark;
+  const ex = e.excursions;
+  // The server sends 0 for these when nothing traded, which would read as a result.
+  const traded = (text: string) => (s.n_trades ? text : NONE);
+  // Left out when no trade ended that way, null when it can't be worked out.
+  const points = (v: Num | undefined, text: string) => (v === undefined ? NONE : text);
 
   return (
     <div className="space-y-4">
@@ -274,57 +300,52 @@ export default function BacktestResults({ result, currency }: {
       <div className="grid grid-cols-1 gap-3 md:grid-cols-2 xl:grid-cols-4">
         <Card title="Return" icon={<TrendingUp size={12} />}>
           <Line label="Total return" value={signedPct(s.total_return)} tone={toneFor(s.total_return)} />
-          <Line label="CAGR" value={signedPct(s.cagr)} tone={toneFor(s.cagr)} />
-          <Line label="Alpha vs buy & hold" value={signedPct(s.alpha_cagr)} tone={toneFor(s.alpha_cagr)} />
-          <Line label="Volatility (ann.)" value={pct(s.volatility)} />
-          <Line label="Best trade" value={`${num(s.best_trade)}%`} tone="text-up" />
-          <Line label="Worst trade" value={`${num(s.worst_trade)}%`} tone="text-down" />
+          <Line label="Return a year" value={signedPct(s.cagr)} tone={toneFor(s.cagr)} />
+          <Line label="Against buy and hold, a year" value={signedPct(s.alpha_cagr)} tone={toneFor(s.alpha_cagr)} />
+          <Line label="Volatility, a year" value={pct(s.volatility)} />
+          <Line label="Best trade" value={traded(formatPct(s.best_trade))} tone={toneFor(s.best_trade)} />
+          <Line label="Worst trade" value={traded(formatPct(s.worst_trade))} tone={toneFor(s.worst_trade)} />
         </Card>
 
         <Card title="Risk" icon={<ArrowDownRight size={12} />}>
-          <Line label="Sharpe" value={num(s.sharpe)} />
-          <Line label="Sortino" value={num(s.sortino)} title="Downside deviation only" />
-          <Line label="Calmar" value={num(s.calmar)} title="CAGR / max drawdown" />
-          <Line
-            label="Ulcer index" value={num(e.ulcer_index, 1)}
-            title="Root-mean-square drawdown, which counts both how deep and how long"
-          />
-          <Line
-            label="Martin ratio" value={num(e.ulcer_performance_index)}
-            title="CAGR per unit of time-weighted drawdown"
-          />
-          <Line label="Omega" value={ratio(e.omega)} title="Gains above zero / losses below it" />
+          <Line label="Sharpe" value={traded(num(s.sharpe))} hint="Return for each unit of ups and downs" />
+          <Line label="Sortino" value={traded(num(s.sortino))} hint="The same, counting only the downs" />
+          <Line label="Calmar" value={traded(num(s.calmar))} hint="Yearly return divided by the worst drop" />
+          <Line label="Ulcer index" value={traded(num(e.ulcer_index, 1))} hint="How deep the drops were and how long they lasted" />
+          <Line label="Martin ratio" value={traded(num(e.ulcer_performance_index))} hint="Yearly return divided by the ulcer index" />
+          <Line label="Omega" value={traded(ratio(e.omega))} hint="All the gains divided by all the losses" />
         </Card>
 
         <Card title="Trades" icon={<ListOrdered size={12} />}>
-          <Line label="Win rate" value={pct(s.win_rate, 1)} />
-          <Line label="Payoff ratio" value={ratio(s.payoff)} title="Average win / average loss" />
-          <Line label="Expectancy" value={money(s.expectancy, currency)} tone={toneFor(s.expectancy)} />
-          <Line label="Avg win / loss" value={`${money(s.avg_win, currency)} / ${money(s.avg_loss, currency)}`} />
-          <Line label="Longest streak" value={`${s.win_streak}W · ${s.loss_streak}L`} />
-          <Line label="Avg hold" value={`${num(s.avg_bars_held, 1)} bars`} />
-          <Line label="Long / short" value={`${s.longs} / ${s.shorts}`} />
+          <Line label="Win rate" value={traded(pct(s.win_rate, 1))} />
+          <Line label="Payoff ratio" value={traded(ratio(s.payoff))} hint="Average win divided by average loss" />
+          <Line label="Average result" value={traded(money(s.expectancy, currency))} tone={toneFor(s.expectancy)} />
+          <Line label="Average win" value={s.win_rate === 0 ? NONE : traded(money(s.avg_win, currency))} />
+          <Line label="Average loss" value={s.win_rate === 1 ? NONE : traded(money(s.avg_loss, currency))} />
+          <Line label="Longest run" value={traded(`${s.win_streak} won, ${s.loss_streak} lost`)} />
+          <Line label="Average time held" value={traded(s.avg_bars_held === null ? UNAVAILABLE : `${num(s.avg_bars_held, 1)} bars`)} />
+          <Line label="Long and short" value={traded(`${s.longs} and ${s.shorts}`)} />
         </Card>
 
-        <Card title="Excursions & benchmark" icon={<Ruler size={12} />}>
+        <Card title="While trades were open" icon={<Ruler size={12} />}>
           <Line
-            label="Avg MAE, winners" value={`${num(e.excursions.avg_mae_winners, 1)}%`}
+            label="Worst point, winning trades" value={points(ex.avg_mae_winners, formatPct(ex.avg_mae_winners, 1))}
             tone="text-down/80"
-            title="How far winners went against you first. This is the evidence for stop width."
+            hint="How far the average winner went against you first. A stop closer than this would have closed many of them."
           />
-          <Line label="Avg MAE, losers" value={`${num(e.excursions.avg_mae_losers, 1)}%`} tone="text-down/80" />
+          <Line label="Worst point, losing trades" value={points(ex.avg_mae_losers, formatPct(ex.avg_mae_losers, 1))} tone="text-down/80" />
           <Line
-            label="Avg give-back" value={`${num(e.excursions.avg_giveback_winners, 1)}%`}
-            title="Open profit handed back between the best price and the exit"
+            label="Profit handed back" value={points(ex.avg_giveback_winners, formatShare(ex.avg_giveback_winners))}
+            hint="From the best price to the exit, on the average winner"
           />
           {bench ? (
             <>
-              <Line label={`Beta vs ${result.benchmark_symbol}`} value={num(bench.beta)} />
-              <Line label="Alpha (ann.)" value={signedPct(bench.alpha_annual)} tone={toneFor(bench.alpha_annual)} />
-              <Line label="Correlation" value={num(bench.correlation)} />
+              <Line label={`Beta against ${result.benchmark_symbol}`} value={num(bench.beta)} hint="How much it moved when the index moved 1%" />
+              <Line label="Alpha, a year" value={signedPct(bench.alpha_annual)} tone={toneFor(bench.alpha_annual)} hint="Return the index doesn’t explain" />
+              <Line label="Correlation" value={traded(num(bench.correlation))} hint="1 moves exactly with the index, 0 has no link" />
             </>
           ) : (
-            <Line label="Benchmark" value="not available" tone="text-fg-3" />
+            <Line label="Comparison with an index" value={UNAVAILABLE} />
           )}
         </Card>
       </div>
@@ -332,9 +353,9 @@ export default function BacktestResults({ result, currency }: {
       {/* ---- Drawdowns ---- */}
       <Card title="Deepest drawdowns" icon={<ArrowDownRight size={12} />}>
         {e.drawdowns.length === 0 ? (
-          <p className="text-caption text-fg-3">This curve never went underwater.</p>
+          <p className="text-caption text-fg-3">The strategy never fell below an earlier high.</p>
         ) : (
-          <div className="overflow-x-auto">
+          <ScrollX label="Drawdowns">
             <table className="w-full min-w-[520px] text-caption tabular">
               <thead>
                 <tr className="border-b border-line text-left text-caption text-fg-3">
@@ -342,8 +363,8 @@ export default function BacktestResults({ result, currency }: {
                   <th className="py-1.5 pr-2 font-normal">Started</th>
                   <th className="py-1.5 pr-2 font-normal">Low</th>
                   <th className="py-1.5 pr-2 font-normal">Recovered</th>
-                  <th className="py-1.5 pr-2 text-right font-normal">Underwater</th>
-                  <th className="py-1.5 text-right font-normal">Low → recovery</th>
+                  <th className="py-1.5 pr-2 text-right font-normal">Time below its high</th>
+                  <th className="py-1.5 text-right font-normal">Low to recovery</th>
                 </tr>
               </thead>
               <tbody>
@@ -352,18 +373,18 @@ export default function BacktestResults({ result, currency }: {
                     <td className="py-1.5 pr-2 font-semibold text-down">{pct(d.depth, 1)}</td>
                     <td className="py-1.5 pr-2 text-fg-2">{shortDate(d.start)}</td>
                     <td className="py-1.5 pr-2 text-fg-2">{shortDate(d.trough)}</td>
-                    <td className={clsx('py-1.5 pr-2', d.recovered ? 'text-fg-2' : 'text-warn')}>
-                      {d.recovered ? shortDate(d.end) : 'still open'}
+                    <td className="py-1.5 pr-2 text-fg-2">
+                      {d.recovered ? shortDate(d.end) : 'Not yet'}
                     </td>
                     <td className="py-1.5 pr-2 text-right text-fg-3">{d.length_bars} bars</td>
                     <td className="py-1.5 text-right text-fg-3">
-                      {d.recovery_bars === null ? '–' : `${d.recovery_bars} bars`}
+                      {d.recovery_bars === null ? 'Not yet' : `${d.recovery_bars} bars`}
                     </td>
                   </tr>
                 ))}
               </tbody>
             </table>
-          </div>
+          </ScrollX>
         )}
       </Card>
 

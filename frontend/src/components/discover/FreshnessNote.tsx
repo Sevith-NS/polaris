@@ -1,5 +1,6 @@
 import clsx from 'clsx';
 import { AlertTriangle } from '@/components/ui/icons';
+import { formatDay } from '@/lib/format';
 import type { Freshness } from '../../types/discover';
 
 /**
@@ -25,7 +26,7 @@ export default function FreshnessNote({
   const stale = freshness?.stale === true;
 
   if (!stale) {
-    return <span className={clsx('text-caption text-fg-3', className)}>As of {asOf}</span>;
+    return <span className={clsx('text-caption text-fg-2', className)}>As of {formatDay(asOf)}</span>;
   }
 
   return (
@@ -37,7 +38,7 @@ export default function FreshnessNote({
       title="The price feed has not sent anything newer, so saved prices are shown."
     >
       <AlertTriangle size={12} aria-hidden="true" />
-      Old data. The newest prices are from {asOf}
+      Old data. The newest prices are from {formatDay(asOf)}
       {age != null && <span className="tabular">, {age} days ago</span>}
     </span>
   );

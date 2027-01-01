@@ -34,14 +34,15 @@ export function Select({ id, value, onChange, options, label, className }: {
   const [open, setOpen] = useState(false);
   const [active, setActive] = useState(-1);
   // Measured on opening: the list is at least as wide as the button, and named like it.
-  const [list, setList] = useState({ width: 0, name: '' });
+  const [list, setList] = useState<{ width: number; name: string; dialog?: HTMLElement | null }>({ width: 0, name: '' });
 
   const enabled = options.flatMap((o, i) => (o.disabled ? [] : [i]));
   const selected = options.findIndex((o) => o.value === value);
   const start = selected >= 0 && !options[selected].disabled ? selected : enabled[0] ?? -1;
 
   const show = (at: number) => {
-    setList({ width: button.current?.offsetWidth ?? 0, name: label ?? button.current?.labels?.[0]?.textContent ?? '' });
+    setList({ width: button.current?.offsetWidth ?? 0, name: label ?? button.current?.labels?.[0]?.textContent ?? '',
+      dialog: button.current?.closest('dialog') });
     setActive(at);
     setOpen(true);
   };
@@ -126,7 +127,7 @@ export function Select({ id, value, onChange, options, label, className }: {
         <ChevronDown size={16} aria-hidden="true"
                      className={clsx('shrink-0 text-fg-3 transition-transform duration-fast', open && 'rotate-180')} />
       </button>
-      <Floating open={open} onClose={() => setOpen(false)} anchorRef={button} className="p-1">
+      <Floating open={open} onClose={() => setOpen(false)} anchorRef={button} dialog={list.dialog} className="p-1">
         <div id={`${base}-list`} role="listbox" aria-label={list.name || undefined}
              style={{ minWidth: list.width }} className="max-h-72 max-w-[calc(100vw-1rem)] overflow-y-auto">
           {groups.map((g, gi) => g.name ? (

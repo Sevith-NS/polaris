@@ -135,12 +135,15 @@ export interface SweepRow {
   profit_factor: Num; trades: number; win_rate: Num; exposure: Num;
 }
 
+/** `partial`: the run stopped at its time limit, so its results cover only part of the grid. */
+interface RunsDone { partial: boolean; runs_done: number; runs_total: number }
+
 export type OptimizeEvent =
   | { type: 'start'; symbol: string; strategy: string; interval: string;
       combinations: number; keys: string[]; bars: number }
   | { type: 'progress'; done: number; total: number;
       params: Record<string, number>; result: SweepRow | null }
-  | { type: 'done'; rows: SweepRow[]; keys: string[]; verdict: Verdict; elapsed_ms: number }
+  | ({ type: 'done'; rows: SweepRow[]; keys: string[]; verdict: Verdict; elapsed_ms: number } & RunsDone)
   | { type: 'error'; message: string };
 
 export interface FoldSide {
@@ -159,8 +162,8 @@ export type WalkForwardEvent =
       folds: number; combinations: number; keys: string[]; total_runs: number }
   | { type: 'progress'; fold: number; folds: number; done: number; total: number }
   | ({ type: 'fold' } & Partial<Fold> & { skipped?: boolean; reason?: string })
-  | { type: 'done'; folds: Fold[]; stitched_equity: Curve;
+  | ({ type: 'done'; folds: Fold[]; stitched_equity: Curve;
       stitched_summary: { final?: Num; total_return?: Num; cagr?: Num; max_dd?: Num };
       mean_is_cagr: Num; mean_oos_cagr: Num; efficiency: Num;
-      verdict: Verdict; elapsed_ms: number }
+      verdict: Verdict; elapsed_ms: number } & RunsDone)
   | { type: 'error'; message: string };

@@ -8,6 +8,15 @@
 # Holds real account records (emails) — never commit it.
 frontend/.data/
 
+# ------------------------------------------------------------- not open yet ---
+# Institutions, Your fund, and most lessons stay on the owner's computer until
+# they open (docs/ARCHITECTURE.md §5.5). The rest builds and runs without them.
+# So does every copy of the folder ("paid copy", "paid 2") and every archive.
+paid*/
+*.zip
+*.tar*
+*.tgz
+
 # ------------------------------------------------------------ dependencies ---
 node_modules/
 /.pnp

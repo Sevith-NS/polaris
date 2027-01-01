@@ -2,13 +2,14 @@
 
 import Link from 'next/link';
 import { useEffect, useRef, useState, type ReactNode } from 'react';
-import { describeAlert } from '@/components/alerts/AlertSheet';
 import { Popover } from '@/components/ui/Popover';
-import { ErrorState, LoadingBlock } from '@/components/ui/States';
+import { ErrorState, LoadingBlock, StaleNote } from '@/components/ui/States';
+import { alertPrice, describeAlert } from '@/lib/alerts';
 import { apiPost } from '@/lib/api';
-import { formatNumber, formatPct, timeAgo } from '@/lib/format';
+import { formatPct, timeAgo } from '@/lib/format';
 import { announceAlertsSeen } from '@/lib/useAlertCount';
 import { useApi } from '@/lib/useApi';
+import { useCurrencies } from '@/lib/useQuotes';
 import type { AlertFiring } from '@/types/api';
 
 const SHOWN = 5;
@@ -21,8 +22,9 @@ const SHOWN = 5;
 export function AlertsBell({ count, className, children }: { count: number; className?: string; children: ReactNode }) {
   const [open, setOpen] = useState(false);
   const button = useRef<HTMLButtonElement>(null);
-  const { data, error, loading, reload } = useApi<{ firings: AlertFiring[]; unseen: number }>(
-    open ? `/api/alerts/firings?limit=${SHOWN}` : null);
+  const state = useApi<{ firings: AlertFiring[]; unseen: number }>(open ? `/api/alerts/firings?limit=${SHOWN}` : null);
+  const { data, error, loading, reload } = state;
+  const currencyOf = useCurrencies(data?.firings.map((f) => f.symbol) ?? []);
   // Newest firing already marked seen: reopening shows the last list for a moment, which must not mark again.
   const marked = useRef<string | null>(null);
 
@@ -48,6 +50,7 @@ export function AlertsBell({ count, className, children }: { count: number; clas
           </Link>
         </div>
         <div className="max-h-[60dvh] overflow-y-auto px-4 py-2">
+          <StaleNote state={state} />
           {loading && !data ? <LoadingBlock lines={3} label="Loading alerts" />
             : error && !data ? <ErrorState error={error} title="Couldn't load alerts" onRetry={reload} />
             : !data?.firings.length ? (
@@ -60,10 +63,10 @@ export function AlertsBell({ count, className, children }: { count: number; clas
                           className="-mx-2 flex min-h-11 flex-col gap-0.5 rounded-md px-2 py-2 hover:bg-white/[0.04]">
                       <span className="flex items-center gap-2 text-body-sm">
                         {!f.seen && <span className="pill text-fg">New</span>}
-                        {describeAlert(f)}
+                        {describeAlert(f, currencyOf(f.symbol))}
                       </span>
                       <span className="text-caption text-fg-3 tabular">
-                        {formatNumber(f.price, 2)}{f.change_pct !== null && ` (${formatPct(f.change_pct)} on the day)`} · {timeAgo(f.fired_at)}
+                        {alertPrice(f.price, currencyOf(f.symbol))}{f.change_pct !== null && ` (${formatPct(f.change_pct)} on the day)`} · {timeAgo(f.fired_at)}
                       </span>
                     </Link>
                   </li>

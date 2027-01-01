@@ -10,8 +10,8 @@ import { MoverTable, type MoverItem } from '@/components/markets/MoverTable';
 import { Segmented } from '@/components/ui/Segmented';
 import { Select } from '@/components/ui/Select';
 import { Spinner } from '@/components/ui/Spinner';
-import { EmptyState, ErrorState, LoadingBlock } from '@/components/ui/States';
-import { formatNumber } from '@/lib/format';
+import { EmptyState, ErrorState, LoadingBlock, StaleNote } from '@/components/ui/States';
+import { formatDay, formatNumber } from '@/lib/format';
 import { useApi } from '@/lib/useApi';
 import type { CircuitConfidence, MoverRow, MoversResponse, ScopeMeta } from '@/types/movers';
 
@@ -74,10 +74,11 @@ function Movers() {
   const minMove = Number(move);
 
   const [warming, setWarming] = useState(false);
-  const { data, error, loading, reload } = useApi<MoversResponse>(
+  const movers = useApi<MoversResponse>(
     `/api/movers?scope=${encodeURIComponent(scope)}&min_move=${move}&limit=${ROWS}`,
     { refreshMs: warming ? POLL_MS : undefined },
   );
+  const { data, error, loading, reload } = movers;
   if (Boolean(data?.warming) !== warming) setWarming(Boolean(data?.warming));
   const [scopes, setScopes] = useState(FALLBACK_SCOPES);
   if (data?.scopes?.length && data.scopes !== scopes) setScopes(data.scopes);
@@ -107,7 +108,7 @@ function Movers() {
 
       <div className="flex flex-wrap items-start gap-x-6 gap-y-4">
         <div className="flex w-full flex-col gap-1.5 sm:w-80">
-          <label htmlFor="movers-scope" className="text-body-sm text-fg-2">Stocks</label>
+          <label htmlFor="movers-scope" className="text-body-sm text-fg-2">List</label>
           <Select id="movers-scope" value={scope} onChange={(v) => set('scope', v)} options={scopeOptions} />
         </div>
         {(board === 'top' || board === 'size') && (
@@ -119,6 +120,7 @@ function Movers() {
         )}
       </div>
 
+      <StaleNote state={movers} />
       {loading && !data ? <LoadingBlock lines={8} label="Loading movers" className="glass rounded-2xl p-6" />
         : error && !data ? <ErrorState error={error} title="Couldn't load movers" onRetry={reload} />
         : data && (
@@ -126,7 +128,7 @@ function Movers() {
             <section aria-labelledby="movers-h" className="glass flex flex-col gap-4 rounded-2xl p-5 md:p-6">
               <div className="flex flex-col gap-1">
                 <h2 id="movers-h" className="text-body-sm text-fg-2">
-                  {data.scope_label}{data.as_of && `, session of ${data.as_of}`}
+                  {data.scope_label}{data.as_of && `, session of ${formatDay(data.as_of)}`}
                 </h2>
                 <p className="text-figure tabular">
                   {formatNumber(data.big_mover_count, 0, 'INR')}{' '}
@@ -143,12 +145,12 @@ function Movers() {
 
             {board === 'top' && (
               <div className="grid grid-cols-1 gap-5 lg:grid-cols-2">
-                <Panel level={2} id="gainers-h" title="Gainers" aside={`Up ${move}% or more`}>
-                  {gainers.length ? <MoverTable items={gainers.map((r) => toItem(r))} caption={`Gainers in ${data.scope_label}`} />
+                <Panel level={2} id="gainers-h" title="Biggest gains" aside={`Up ${move}% or more`}>
+                  {gainers.length ? <MoverTable items={gainers.map((r) => toItem(r))} caption={`Biggest gains in ${data.scope_label}`} />
                     : <p className="text-body-sm text-fg-2">Nothing here is up {move}% or more yet.</p>}
                 </Panel>
-                <Panel level={2} id="losers-h" title="Losers" aside={`Down ${move}% or more`}>
-                  {losers.length ? <MoverTable items={losers.map((r) => toItem(r))} caption={`Losers in ${data.scope_label}`} />
+                <Panel level={2} id="losers-h" title="Biggest falls" aside={`Down ${move}% or more`}>
+                  {losers.length ? <MoverTable items={losers.map((r) => toItem(r))} caption={`Biggest falls in ${data.scope_label}`} />
                     : <p className="text-body-sm text-fg-2">Nothing here is down {move}% or more yet.</p>}
                 </Panel>
               </div>
@@ -174,7 +176,7 @@ function Movers() {
                                       })} />
                         ) : (
                           <p className="text-body-sm text-fg-2">
-                            {side === 'upper' ? 'No stock closed at an upper circuit today.' : 'No stock closed at a lower circuit today.'}
+                            {side === 'upper' ? 'No stock closed at an upper circuit in this session.' : 'No stock closed at a lower circuit in this session.'}
                           </p>
                         )}
                       </Panel>

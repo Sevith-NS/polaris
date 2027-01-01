@@ -1,12 +1,16 @@
 'use client';
 
 import { useEffect, useState } from 'react';
-import { ExternalLink, TrendingDown, TrendingUp } from '@/components/ui/icons';
+import { flushSync } from 'react-dom';
+import { TrendingDown, TrendingUp } from '@/components/ui/icons';
+import { Panel } from '@/components/PageHeader';
 import { Button } from '@/components/ui/Button';
 import { LoadingBlock } from '@/components/ui/States';
 import { apiGet, errorMessage } from '../../lib/api';
-import { formatDuration, timeAgo } from '../../lib/format';
-import type { DeepAnalysis, Narrative, NarrativeSources } from '../../types/intel';
+import { focusHeading } from '../../lib/focus';
+import { formatDay, formatDuration } from '../../lib/format';
+import type { DeepAnalysis, Narrative } from '../../types/intel';
+import { Sources } from './Sources';
 
 type Key = keyof Narrative;
 
@@ -35,6 +39,8 @@ const GROUPS: { title: string; items: { key: Key; title: string }[] }[] = [
   ] },
 ];
 const SECTION_COUNT = 12;
+const HEADING = 'deep-dive-h';
+const WRITE = 'deep-dive-write';
 
 /** The request is one call with no progress events, so the clock is the honest signal. */
 function Writing() {
@@ -60,42 +66,6 @@ function Writing() {
   );
 }
 
-function Sources({ sources }: { sources: NarrativeSources }) {
-  if (!sources.profile && sources.news.length === 0) return null;
-  const label = [
-    sources.profile && `the ${sources.profile} company profile`,
-    sources.news.length > 0 && `${sources.news.length} headlines`,
-  ].filter(Boolean).join(' and ');
-  return (
-    <details className="group rounded-xl well p-4">
-      <summary className="flex min-h-11 cursor-pointer list-none items-center justify-between gap-3 text-body-sm text-fg-2 hover:text-fg">
-        <span>Written from {label}</span>
-        <span aria-hidden="true" className="text-caption text-fg-3 group-open:hidden">Show</span>
-        <span aria-hidden="true" className="hidden text-caption text-fg-3 group-open:inline">Hide</span>
-      </summary>
-      {sources.news.length > 0 && (
-        <ul className="mt-2 flex flex-col divide-y divide-line">
-          {sources.news.map((n) => (
-            <li key={`${n.title}-${n.published}`} className="flex flex-col gap-0.5 py-2.5">
-              <span className="text-caption text-fg-3">
-                {[n.outlet, n.published && timeAgo(n.published)].filter(Boolean).join(' · ')}
-              </span>
-              {n.link ? (
-                <a href={n.link} target="_blank" rel="noopener noreferrer"
-                   className="inline-flex items-start gap-1.5 text-body-sm text-fg-2 underline-offset-4 hover:text-fg hover:underline">
-                  {n.title}
-                  <ExternalLink size={12} aria-hidden="true" className="mt-1 shrink-0" />
-                  <span className="sr-only">(opens in a new tab)</span>
-                </a>
-              ) : <span className="text-body-sm text-fg-2">{n.title}</span>}
-            </li>
-          ))}
-        </ul>
-      )}
-    </details>
-  );
-}
-
 /**
  * The AI teardown, written from data fetched at write time: the company profile
  * from Yahoo Finance and the latest dated headlines, plus the computed numbers.
@@ -118,43 +88,39 @@ export function AiDeepDive({ symbol, data }: { symbol: string; data: DeepAnalysi
     const forSymbol = symbol;
     setWriting(true);
     setAi(null);
-    try {
-      const d = await apiGet<DeepAnalysis>(`/api/deep-analysis?symbol=${encodeURIComponent(forSymbol)}&ai=1`);
-      setAi(d.narrative ? { symbol: forSymbol, result: d }
-        : { symbol: forSymbol, error: "The deep dive can't be written right now. The numbers above still stand." });
-    } catch (err) {
-      setAi({ symbol: forSymbol, error: errorMessage(err) });
-    } finally {
-      setWriting(false);
-    }
+    const next = await apiGet<DeepAnalysis>(`/api/deep-analysis?symbol=${encodeURIComponent(forSymbol)}&ai=1`).then(
+      (d) => (d.narrative ? { symbol: forSymbol, result: d }
+        : { symbol: forSymbol, error: d.narrative_note ?? "The deep dive can't be written right now. The numbers above still stand." }),
+      (err) => ({ symbol: forSymbol, error: errorMessage(err) }),
+    );
+    const focused = document.activeElement?.id === WRITE;
+    flushSync(() => { setAi(next); setWriting(false); });
+    if (focused && !document.getElementById(WRITE)) focusHeading(HEADING); // a complete one can't be written again today, so the button went away
   };
 
   const text = (key: Key) => (narrative ? asText(narrative[key]) : null);
   const count = narrative ? Object.values(narrative).filter((v) => asText(v)).length : 0;
   const missing = narrative ? SECTION_COUNT - count : 0;
-  const canWrite = !writing && (!narrative || !writtenToday || missing > 0);
+  const canWrite = writing || !narrative || !writtenToday || missing > 0;
   const oneLiner = text('one_liner');
   const bull = text('bull_case');
   const bear = text('bear_case');
 
   return (
-    <section aria-labelledby="deep-dive-h" className="glass rounded-xl p-5">
-      <div className="mb-4 flex flex-wrap items-start justify-between gap-3 border-b border-line pb-4">
-        <div className="min-w-0">
-          <h3 id="deep-dive-h" className="text-sm font-semibold text-fg">AI Deep Dive</h3>
-          <p className="mt-1 text-caption text-fg-3">
-            {narrative && writtenAt
-              ? `Written ${new Date(`${writtenAt}T00:00:00`).toLocaleDateString('en-IN', { day: 'numeric', month: 'short', year: 'numeric' })}`
-                + (sources?.news.length ? ` from Yahoo Finance and ${sources.news.length} headlines` : '')
-              : 'Written from Yahoo Finance, the latest headlines and the numbers above'}
-          </p>
-        </div>
-        {canWrite && (
-          <Button variant={narrative ? 'secondary' : 'primary'} size="md" onClick={write}>
-            {narrative ? "Rewrite with today's data" : 'Write the deep dive'}
-          </Button>
-        )}
-      </div>
+    <Panel
+      id={HEADING}
+      title="AI Deep Dive"
+      aside={canWrite && (
+        <Button id={WRITE} variant={narrative ? 'secondary' : 'primary'} size="sm" onClick={write} loading={writing}>
+          {writing ? 'Writing' : narrative ? "Rewrite with today's data" : 'Write the deep dive'}
+        </Button>
+      )}
+    >
+      <p className="mb-4 max-w-prose text-body-sm text-fg-2">
+        {narrative && writtenAt
+          ? `Written ${formatDay(writtenAt)}${sources?.news.length ? ` from Yahoo Finance and ${sources.news.length} ${sources.news.length === 1 ? 'headline' : 'headlines'}` : ''}.`
+          : 'Written from Yahoo Finance, the latest headlines and the numbers above.'}
+      </p>
 
       {writing && <Writing />}
 
@@ -215,9 +181,9 @@ export function AiDeepDive({ symbol, data }: { symbol: string; data: DeepAnalysi
             );
           })}
 
-          {missing > 0 && (
+          {(source.narrative_note || missing > 0) && (
             <p className="text-body-sm text-warn">
-              The model left out {missing} of {SECTION_COUNT} sections this time. Rewrite to try again.
+              {source.narrative_note ?? `The model left out ${missing} of ${SECTION_COUNT} sections this time. Rewrite to try again.`}
             </p>
           )}
 
@@ -229,6 +195,6 @@ export function AiDeepDive({ symbol, data }: { symbol: string; data: DeepAnalysi
         Written by an AI model from the numbers above, the Yahoo Finance profile and the headlines it lists.
         It can still get things wrong, so check before relying on it. Not investment advice.
       </p>
-    </section>
+    </Panel>
   );
 }

@@ -18,7 +18,7 @@ export function Field({ id, label, hint, error, children, className }: {
       <label htmlFor={id} className="text-table text-fg-2">{label}</label>
       {children}
       {hint && !error && <p id={`${id}-hint`} className="text-caption text-fg-3">{hint}</p>}
-      {error && <p id={`${id}-error`} className="text-caption text-down">{error}</p>}
+      {error && <p id={`${id}-error`} role="alert" className="text-caption text-down">{error}</p>}
     </div>
   );
 }

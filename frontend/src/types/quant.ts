@@ -34,5 +34,6 @@ export type QuantSignals = {
 };
 
 export type MlInsights = {
-  fear_greed_index: number;
+  /** Average headline tone, 0 to 100. Null when there are no headlines. */
+  fear_greed_index: number | null;
 };

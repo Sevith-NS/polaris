@@ -2,18 +2,20 @@ import { Show, SignInButton } from '@clerk/nextjs';
 import { Instrument_Serif } from 'next/font/google';
 import Link from 'next/link';
 import type { CSSProperties, ReactNode } from 'react';
+import { GlassLens } from '@/components/landing/GlassLens';
+import { HeroBackground } from '@/components/landing/HeroBackground';
 import { LandingMotion } from '@/components/landing/LandingMotion';
-import { FxCard, MarketCard, getLandingMarkets, tapeItems, Change } from '@/components/landing/LiveMarkets';
+import { CardLoading, FxCard, LiveSlot, MarketCard, MarketSky, SkyLoading, getLandingMarkets, tapeItems, Change } from '@/components/landing/LiveMarkets';
 import { PlanChart } from '@/components/landing/PlanChart';
 import { LEVELS } from '@/components/landing/planData';
-import { Wordmark } from '@/components/shell/AppShell';
+import { Wordmark } from '@/components/shell/Wordmark';
 import { buttonClass } from '@/components/ui/Button';
 
 /**
  * Landing page, brand register (docs/DESIGN.md §9.6). Server-rendered in its
  * finished state; LandingMotion only animates it, so no-JS and reduced-motion
- * visitors get the complete page. No invented figures: market numbers are
- * live (LiveMarkets, sourced and timed), and the plan chart is marked illustrative.
+ * visitors get the complete page (the live figures stream in and need JS). No invented figures: market numbers are
+ * real (LiveMarkets, sourced and timed), and the plan chart is marked illustrative.
  * Copy describes and explains; it never recommends a trade (SEBI IA/RA rules).
  */
 
@@ -65,26 +67,27 @@ const TAPE = [
   'NSE', 'BSE', 'NYSE', 'NASDAQ GS',
 ] as const;
 
+// The desk's steps, in order (backend agents_desk.run_desk).
 const DESK = [
-  { seat: 'Technical', focus: 'Trend and momentum', body: 'Where price sits against its moving averages and how volume compares, with the bars it read.', src: 'Daily bars · delay shown' },
-  { seat: 'Fundamentals', focus: 'Valuation', body: 'Valuation against the company’s own history, and the margin trend from its filings.', src: 'Quarterly filings' },
-  { seat: 'News', focus: 'Coverage', body: 'What sources report, with single-source claims flagged instead of counted.', src: 'Linked articles · tone scored' },
-  { seat: 'Risk committee', focus: 'Your rules', body: 'Checks the idea against limits you set, like the most one name may take of your book.', src: 'Your rules · your portfolio' },
+  { seat: 'Four analysts', focus: 'One slice of data each', body: 'Fundamentals, technical, news, and sentiment and flow. Each one reads only its own data and says what would change its reading.', src: 'Company accounts · daily bars · headlines' },
+  { seat: 'Two cases', focus: 'Strength and caution', body: 'One side sets out what looks strong in the data. The other answers it with what could go wrong.', src: 'One exchange' },
+  { seat: 'Summary', focus: 'Both sides, no winner', body: 'What the data shows, where the two cases disagree, and how the plan’s entry and stop were worked out.', src: 'Written by AI · checked for trade calls' },
+  { seat: 'Your rules', focus: 'Sized to your risk', body: 'Takes your own risk per trade and works out the size, the loss at the stop and the share of your paper book.', src: 'Arithmetic · no AI' },
 ];
 
 // What Ask Polaris reads before it answers (backend ai_assistant._build_context).
 const ASK = [
   ['The stock on your screen', 'Open a symbol and ask. It reads that stock’s plan levels, quant readings and news mood before it answers.'],
-  ['Your paper portfolio', 'Positions and cash from your paper book, so “how risky is my portfolio” gets your numbers, not a template.'],
+  ['Your paper portfolio', 'Positions and cash from your paper book, so “how risky is my portfolio” gets an answer about your numbers.'],
   ['Any company you name', 'Mention another ticker in the question and it pulls that one’s readings too.'],
-  ['Picks up where you left off', 'Every answer is kept in your own history. Reopen a chat later, or delete it.'],
+  ['Picks up where you left off', 'Your chats are kept in your own history. Reopen one later, or delete it.'],
   ['Explains, never advises', 'It walks you through what the numbers show. It never tells you to buy or sell.'],
 ] as const;
 
 const RISK = [
-  { label: 'One-day VaR, 95%', title: 'A bad day', note: 'About how much your holdings could lose on a bad day, one day in twenty.' },
-  { label: 'Max drawdown', title: 'Deepest fall', note: 'The biggest peak-to-trough drop your holdings took over the period.' },
-  { label: 'Concentration', title: 'Largest position', note: 'Share of the book in one name, checked against the limit you set.' },
+  { label: 'One-day VaR, 95%', title: 'A bad day', note: 'About how much your paper holdings could lose on a bad day, one day in 20.' },
+  { label: 'Max drawdown', title: 'Deepest fall', note: 'The biggest fall from a high over the past year, if you’d held today’s mix.' },
+  { label: 'Concentration', title: 'Largest position', note: 'The share of your invested paper money in one name.' },
 ];
 
 function SectionHead({ kicker, title, body, id }: { kicker: string; title: ReactNode; body?: string; id: string }) {
@@ -110,34 +113,34 @@ const COMPARE: { row: string; cells: [string, string, string, string] }[] = [
 ];
 
 const FAQ: [string, ReactNode][] = [
-  ['Is this investment advice?', 'No. Polaris is a software tool. It is not registered with SEBI as an Investment Adviser or Research Analyst, and never tells you what to buy or sell. You pick the stock, the method and the risk. Polaris does the math and shows if its working.'],
-  ['Who sets the entry and stop?', 'You do, by choosing the method and your risk per trade. Every formula and every input is on screen, and plans only place paper orders.'],
-  ['Where does the data come from, and how old is it?', 'Market data comes from Yahoo Finance and NSE public pages, and news from Google News. Quotes can be delayed. Every figure shows its source and time.'],
-  ['What can Polaris do with my broker login?', 'Read your holdings and today’s positions. Nothing else. There is no order button on a real account. The access token is encrypted into your own browser, sent only to read your holdings, and never stored on our servers. Disconnect any time and it is gone.'],
+  ['Is this investment advice?', 'No. Polaris is a software tool. It is not registered with SEBI as an Investment Adviser or Research Analyst, and never tells you what to buy or sell. You pick the stock and the risk. Polaris does the maths and shows the readings behind it.'],
+  ['Who sets the entry and stop?', 'Polaris works them out from past prices, with one formula for every symbol. You set your risk per trade, and that sets the size. The Plan tab shows the readings behind the levels. You can change the stop and the quantity before you place a paper order.'],
+  ['Where does the data come from, and how old is it?', 'Market data comes from Yahoo Finance and NSE public pages, and news from Google News, Bing News and Yahoo Finance. Quotes can be delayed. Each symbol’s page shows where its price comes from and how late it can be.'],
+  ['What can Polaris do with my broker login?', 'Read your holdings, today’s positions, and the name and client ID on the account. There’s no order button on a real account. The access token is encrypted and kept in your own browser, used only to read, and never stored on our servers. Disconnect any time and it’s gone.'],
   ['How does Polaris make money?', 'It doesn’t yet. It’s free during the beta. We take no commissions from brokers, basket managers or referrals, and no stock is ever featured for pay.'],
-  ['When do US brokers come?', 'US markets are live today. Syncing US broker holdings is planned. Until then Polaris says so plainly instead of pretending.'],
-  ['How do I delete my data?', 'Settings → Delete account removes everything Polaris stores, and Settings → Export gives you a copy first.'],
+  ['When do US brokers come?', 'US markets are here today. Syncing US broker holdings is planned.'],
+  ['How do I delete my data?', 'Go to Settings, then Data and privacy. Delete my account removes everything Polaris stores about you, and Export my data gives you a copy first.'],
 ];
 
 /* ------------------------------------------------------------- page -- */
 
-export default async function Landing() {
-  const markets = await getLandingMarkets();
-  const tape = tapeItems(markets, TAPE);
+function Tape({ items }: { items: ReturnType<typeof tapeItems> }) {
+  return [...items, ...items].map((t, i) => (
+    <span key={i} className="flex items-center gap-3 text-body-sm">
+      <span className={`${micro} text-fg-2`}>{t.name}</span>
+      {t.value !== null && <span className="tabular text-fg">{t.value}</span>}
+      {t.value !== null && <Change pct={t.pct} />}
+    </span>
+  ));
+}
+
+export default function Landing() {
+  const markets = getLandingMarkets(); // not awaited: LiveSlot streams the figures in
   return (
     <LandingMotion>
-      <div className={`relative isolate min-h-[100dvh] overflow-x-clip bg-ink-0 ${serif.variable}`}>
-        {/* The landing's background: one full-strength loop pinned behind
-            every section. LandingMotion plays it only when motion is allowed
-            (otherwise the first frame stays) and fades in the dim layer as
-            the hero scrolls away, so later text stays AA over the bright band.
-            preload="none": the 3.7 MB file loads when play() asks for it, after
-            the page's scripts, and never for reduced-motion visitors. */}
-        <video data-hero-video aria-hidden="true" muted loop playsInline preload="none" poster="/hero/poster.webp"
-               className="pointer-events-none fixed inset-0 -z-20 size-full object-cover">
-          <source src="/hero/hero.mp4" type="video/mp4" />
-        </video>
-        <div data-video-dim aria-hidden="true" className="pointer-events-none fixed inset-0 -z-10 bg-ink-0 opacity-0" />
+      <div className={`landing-glass relative isolate min-h-[100dvh] overflow-x-clip bg-ink-0 ${serif.variable}`}>
+        <HeroBackground />
+        <GlassLens />
         {/* Film grain over the whole page. Tune it in globals.css (.landing-grain). */}
         <div aria-hidden="true" className="landing-grain" />
 
@@ -146,7 +149,7 @@ export default async function Landing() {
           <div aria-hidden="true" className="pointer-events-none absolute inset-x-0 top-0 -z-10 h-[150%] bg-gradient-to-b from-ink-0/90 via-ink-0/55 to-transparent backdrop-blur-md [mask-image:linear-gradient(to_bottom,black_45%,transparent)]" />
           {/* Logo and one action: the page is read by scrolling, so no section links. */}
           <div className="mx-auto flex h-16 max-w-[1600px] items-center justify-between gap-2 md:h-20">
-            <Link href="/" data-logo aria-label="Polaris, back to top" className="appear appear--scale"><Wordmark large /></Link>
+            <Link href="/" data-logo aria-label="Polaris, back to top" className="appear appear--scale inline-flex min-h-11 items-center"><Wordmark large /></Link>
             <div className="appear appear--scale" style={{ '--d': '0.34s' } as CSSProperties}>
               <Show when="signed-out">
                 <Link href="/request-access" className={buttonClass('primary', 'md', 'lift min-h-10 px-4')}>Request access</Link>
@@ -171,18 +174,18 @@ export default async function Landing() {
                   <span aria-hidden="true" className="ring-dot !size-4 text-fg" />
                   India and US · real and paper, kept apart
                 </span>
-                <h1 id="hero-h" className="text-silver flex flex-col items-center text-[36px] font-medium leading-[1.12] tracking-[-0.045em] md:text-[42px] lg:text-[48px] xl:text-[54px] min-[1600px]:text-[64px] min-[1920px]:text-[76px]">
-                  <span className="mask-line"><span className="appear appear--mask block" style={{ '--d': '0.42s' } as CSSProperties}>India and US markets.</span></span>
-                  <span className="mask-line"><span className="appear appear--mask block" style={{ '--d': '0.62s' } as CSSProperties}>One <em className="hero-em">honest</em> view.</span></span>
+                <h1 id="hero-h" className="silver-lines flex flex-col items-center text-[min(36px,9.2vw)] font-medium leading-[1.12] tracking-[-0.045em] md:text-[42px] lg:text-[48px] xl:text-[54px] min-[1600px]:text-[64px] min-[1920px]:text-[76px]">
+                  <span className="mask-line"><span className="appear appear--mask silver-line block" style={{ '--d': '0.42s', '--line': 0, '--lines': 2 } as CSSProperties}>India and US markets.</span></span>
+                  <span className="mask-line"><span className="appear appear--mask silver-line block" style={{ '--d': '0.62s', '--line': 1, '--lines': 2 } as CSSProperties}>One <em className="hero-em">honest</em> view.</span></span>
                 </h1>
                 <p className="appear appear--soft mt-4 max-w-[470px] text-[16.5px] leading-[1.55] tracking-[-0.015em] text-fg-3 md:text-[15.5px] min-[1600px]:max-w-[540px] min-[1600px]:text-[18px]"
                    style={{ '--d': '0.82s', animationDuration: '1.25s' } as CSSProperties}>
-                  Sync your brokers, follow all the markets, and test every idea on paper with the maths you can see.
+                  Sync your brokers, follow the markets, and test every idea on paper with the maths you can see.
                 </p>
                 <div className="mt-6 flex w-full flex-col items-stretch justify-center gap-2.5 sm:w-auto sm:flex-row sm:flex-wrap sm:items-center">
                   <Show when="signed-out">
                     <Link href="/request-access" className={buttonClass('primary', 'md', 'lift appear appear--btn px-5')} style={{ '--d': '0.96s' } as CSSProperties}>Request access</Link>
-                    <SignInButton><button className={buttonClass('secondary', 'md', 'lift appear appear--side px-5')} style={{ '--d': '1.10s' } as CSSProperties}>Sign in</button></SignInButton>
+                    <SignInButton forceRedirectUrl="/home" signUpForceRedirectUrl="/onboarding"><button className={buttonClass('secondary', 'md', 'lift appear appear--side px-5')} style={{ '--d': '1.10s' } as CSSProperties}>Sign in</button></SignInButton>
                   </Show>
                   <Show when="signed-in">
                     <Link href="/home" className={buttonClass('primary', 'md', 'lift appear appear--btn px-5')} style={{ '--d': '0.96s' } as CSSProperties}>Open Polaris</Link>
@@ -200,15 +203,38 @@ export default async function Landing() {
             </ul>
           </section>
 
+          {/* ---------------------------------------------- night sky -- */}
+          <section id="sky" aria-labelledby="sky-h" className={`relative isolate pt-20 md:pt-32 ${gutter}`}>
+            <div aria-hidden="true" className="landing-night pointer-events-none absolute inset-x-0 -bottom-24 -top-16 -z-10" />
+            <div className="mx-auto flex max-w-[1400px] flex-col gap-10 md:gap-12">
+              <SectionHead id="sky-h" kicker="Your home screen" title="Your day in stocks, as a night sky."
+                           body="Each star is a large company. It starts the day on the horizon, climbs when its price rises, and sinks when it falls. Connect a broker to see your own." />
+              <LiveSlot markets={markets} fallback={<SkyLoading />}>{(m) => <MarketSky data={m} />}</LiveSlot>
+            </div>
+          </section>
+
           {/* --------------------------------------------- live markets -- */}
-          <section aria-label="Live markets" className={`relative isolate py-16 md:py-24 ${gutter}`}>
+          <section aria-label="Market figures" className={`relative isolate py-16 md:py-24 ${gutter}`}>
             <div data-stagger className="mx-auto grid max-w-[1400px] gap-4 md:grid-cols-3">
-              <MarketCard title="India" market={markets?.india ?? null} />
-              <MarketCard title="United States" market={markets?.us ?? null} />
-              <FxCard fx={markets?.fx ?? null} />
+              {/* The grid's children stay put while their content streams in, so the reveal still finds them. */}
+              <div className="flex">
+                <LiveSlot markets={markets} fallback={<CardLoading title="India" className="min-h-[297px]" />}>
+                  {(m) => <MarketCard title="India" market={m?.india ?? null} />}
+                </LiveSlot>
+              </div>
+              <div className="flex">
+                <LiveSlot markets={markets} fallback={<CardLoading title="United States" className="min-h-[297px]" />}>
+                  {(m) => <MarketCard title="United States" market={m?.us ?? null} />}
+                </LiveSlot>
+              </div>
+              <div className="flex">
+                <LiveSlot markets={markets} fallback={<CardLoading title="USD / INR" className="min-h-[147px]" />}>
+                  {(m) => <FxCard fx={m?.fx ?? null} />}
+                </LiveSlot>
+              </div>
             </div>
             <p className="mt-6 text-center">
-              <span className="pill bg-ink-0/85 text-fg">Live, delayed market data</span>
+              <span className="pill bg-ink-0/85 text-fg">Delayed market data</span>
             </p>
           </section>
 
@@ -219,13 +245,9 @@ export default async function Landing() {
           <div aria-hidden="true" className="relative isolate">
             <div className="overflow-hidden py-6 [mask-image:linear-gradient(to_right,transparent,black_12%,black_88%,transparent)]">
               <div data-tape className="flex w-max gap-10 whitespace-nowrap">
-                {[...tape, ...tape].map((t, i) => (
-                  <span key={i} className="flex items-center gap-3 text-body-sm">
-                    <span className={`${micro} text-fg-2`}>{t.name}</span>
-                    {t.value !== null && <span className="tabular text-fg">{t.value}</span>}
-                    {t.value !== null && <Change pct={t.pct} />}
-                  </span>
-                ))}
+                <LiveSlot markets={markets} fallback={<Tape items={tapeItems(null, TAPE)} />}>
+                  {(m) => <Tape items={tapeItems(m, TAPE)} />}
+                </LiveSlot>
               </div>
             </div>
           </div>
@@ -234,7 +256,7 @@ export default async function Landing() {
           <section id="real-paper" data-pin-rp aria-labelledby="rp-h" className={`relative isolate py-24 md:py-16 ${gutter}`}>
             <div className="mx-auto grid max-w-[1400px] items-center gap-12 lg:min-h-[80dvh] lg:grid-cols-2">
               <SectionHead id="rp-h" kicker="Two books, one view" title="Real and paper, never mixed."
-                           body="Your broker holdings sync read-only and stay exactly as they are. Ideas live in paper books with their own totals, always marked in blue." />
+                           body="Your broker holdings sync read-only and stay exactly as they are. Ideas live in a paper book with its own totals, marked in blue." />
               <div className="relative isolate">
                 <div className="relative flex flex-col gap-4">
                   <PortfolioFace mode="real" />
@@ -248,7 +270,7 @@ export default async function Landing() {
           <section id="plan" data-plan aria-labelledby="plan-h" className={`relative isolate py-8 ${gutter}`}>
             <div className="mx-auto flex max-w-[1400px] flex-col gap-12 lg:min-h-[90dvh] lg:justify-center">
               <SectionHead id="plan-h" kicker="From symbol to plan" title="The plan comes before the button."
-                           body="Entry, stop, two targets and a size that risks exactly what you chose. Shown before any paper order, every time." />
+                           body="Entry, stop, two targets and a size that stays within the risk you chose, together on the symbol’s page." />
               <div className="relative isolate grid gap-4 lg:grid-cols-[minmax(0,1fr)_340px]">
                 <div className="glass rounded-2xl p-4 md:p-6">
                   <p className="mb-4 flex items-center justify-between">
@@ -281,7 +303,7 @@ export default async function Landing() {
           <section id="desk" aria-labelledby="desk-h" className={`relative isolate py-12 md:py-8 ${gutter}`}>
             <div className="mx-auto flex max-w-[1400px] flex-col gap-12">
               <SectionHead id="desk-h" kicker="AI desk" title="An AI desk that shows its work."
-                           body="Four seats explain what they see, with their sources on the table. They describe and never tell you to buy or sell." />
+                           body="Four analysts, two cases, one summary and your own risk setting. The desk describes and never tells you to buy or sell." />
               <div className="relative isolate">
               <div data-stagger className="grid gap-4 md:grid-cols-2 xl:grid-cols-4">
                 {DESK.map((d, i) => (
@@ -316,7 +338,7 @@ export default async function Landing() {
           {/* ----------------------------------------------------- risk -- */}
           <section aria-labelledby="risk-h" className={`relative isolate py-12 md:py-8 ${gutter}`}>
             <div className="mx-auto flex max-w-[1400px] flex-col gap-12">
-              <SectionHead id="risk-h" kicker="Risk" title="Risk you can read." body="Each number comes with one plain sentence about what it means." />
+              <SectionHead id="risk-h" kicker="Risk" title="Risk you can read." body="Your paper book’s risk, with a plain explanation of what each number means." />
               <div className="relative isolate">
               <dl data-stagger className="grid gap-4 md:grid-cols-3">
                 {RISK.map((r) => (
@@ -341,9 +363,9 @@ export default async function Landing() {
                   ['Your broker token stays with you', 'It is encrypted and stored in your own browser and only used to read. Nothing about your broker account is stored on our servers.'],
                   ['No commissions, no featured stocks', 'We take nothing from brokers, basket managers or referrals, and never promote a stock for pay.'],
                   ['Your login, protected', 'Sign-in by Clerk with two-step verification. Polaris never stores a password.'],
-                  ['Paper is always labelled', 'Simulated money is marked in blue on every screen and never added to real totals. Every paper trade stays on record, losers included.'],
+                  ['Paper is always labelled', 'Your paper book carries a blue label and is never added to real totals. Every paper trade stays on record, losers included.'],
                   ['Your data, your call', 'Export everything or delete your account from Settings at any time.'],
-                  ['Every number shows its source', 'Each figure says where it came from and how old it is. NSE and US quotes can be delayed.'],
+                  ['Prices show their source', 'Each symbol’s page says where its price comes from and how late it can be. NSE and US quotes can be delayed.'],
                   ['Information, not advice', 'Polaris is not registered with SEBI as an Investment Adviser or Research Analyst, or with the SEC or FINRA. Nothing here is a recommendation to buy or sell.'],
                 ].map(([t, b]) => (
                   <li key={t} className="flex gap-4 border-t border-white/10 py-6">
@@ -390,12 +412,12 @@ export default async function Landing() {
               <SectionHead id="faq-h" kicker="FAQ" title="Straight answers." />
               <div data-stagger className="flex flex-col">
                 {FAQ.map(([q, a]) => (
-                  <details key={q} className="group border-t border-white/10 py-5">
-                    <summary className="flex cursor-pointer list-none items-center justify-between gap-4 text-h4 font-medium">
+                  <details key={q} className="group border-t border-white/10">
+                    <summary className="flex cursor-pointer list-none items-center justify-between gap-4 py-5 text-h4 font-medium">
                       {q}
                       <span aria-hidden="true" className="text-fg-3 transition-transform group-open:rotate-45">+</span>
                     </summary>
-                    <p className="mt-3 max-w-xl text-body-sm text-fg-2">{a}</p>
+                    <p className="-mt-2 max-w-xl pb-5 text-body-sm text-fg-2">{a}</p>
                   </details>
                 ))}
               </div>
@@ -431,9 +453,9 @@ export default async function Landing() {
             or investment adviser. Quotes can be delayed. Investments in securities are subject to market risks.
           </span>
           <span className="flex gap-6">
-            <Link href="/legal/privacy" className="py-3 hover:text-fg">Privacy</Link>
-            <Link href="/legal/terms" className="py-3 hover:text-fg">Terms</Link>
-            <span className="py-3">© 2026 Polaris</span>
+            <Link href="/legal/privacy" className="py-3.5 hover:text-fg">Privacy</Link>
+            <Link href="/legal/terms" className="py-3.5 hover:text-fg">Terms</Link>
+            <span className="py-3.5">© 2026 Polaris</span>
           </span>
         </footer>
       </div>
@@ -445,8 +467,8 @@ export default async function Landing() {
 function PortfolioFace({ mode }: { mode: 'real' | 'paper' }) {
   const paper = mode === 'paper';
   const rows = paper
-    ? [['Orders', 'Filled at the live quote, simulated'], ['Cash and P&L', 'The book’s own, from its fills'], ['Plans', 'Entry, stop and size before every order']]
-    : [['Holdings', 'Live from your broker on every view'], ['Currency', 'INR and USD side by side'], ['Orders', 'None. Real accounts are read-only']];
+    ? [['Orders', 'Filled at the latest price, simulated'], ['Cash and P&L', 'The book’s own, from its fills'], ['Plans', 'Entry, stop and size, worked out for you']]
+    : [['Holdings', 'Read from your broker, never stored'], ['Currency', 'INR and USD side by side'], ['Orders', 'None. Real accounts are read-only']];
   return (
     <div data-face={mode} aria-label={paper ? 'Paper book, simulated' : 'Real holdings, synced read-only'}
          className={`glass-hero rounded-2xl p-6 ${paper ? 'glass-paper' : ''}`}>

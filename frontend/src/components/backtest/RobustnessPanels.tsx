@@ -3,7 +3,8 @@
 import clsx from 'clsx';
 import { Dices, SplitSquareHorizontal } from '@/components/ui/icons';
 import type { MonteCarlo, OosResult, Verdict } from '../../types/backtest';
-import { num, pct, signedPct, shortDate, toneFor, VERDICT_COLOR } from '../../lib/backtest';
+import { dateRange, num, pct, signedPct, toneFor, VERDICT_COLOR } from '../../lib/backtest';
+import { UNAVAILABLE } from '../../lib/format';
 import { MicroLabel } from '../agents/DeskAtoms';
 import { tint } from '../../lib/theme';
 
@@ -12,7 +13,7 @@ export function VerdictBanner({ verdict }: { verdict: Verdict }) {
   const color = VERDICT_COLOR[verdict.level] ?? 'var(--fg-2)';
   return (
     <div
-      className="rounded-lg p-2.5 text-[12px] leading-relaxed"
+      className="rounded-lg p-2.5 text-caption leading-relaxed"
       style={{ border: `1px solid ${tint(color, 25)}`, background: tint(color, 5), color: 'var(--fg)' }}
     >
       {verdict.text}
@@ -29,11 +30,11 @@ function Column({ label, children }: { label: string; children: React.ReactNode 
   );
 }
 
-function Row({ label, value, tone }: { label: string; value: React.ReactNode; tone?: string }) {
+function Row({ label, value, tone }: { label: string; value: string; tone?: string }) {
   return (
     <div className="flex items-baseline justify-between gap-3 py-0.5">
       <span className="text-caption text-fg-3">{label}</span>
-      <span className={clsx('text-[12px] font-medium tabular', tone ?? 'text-fg')}>{value}</span>
+      <span className={clsx('text-caption font-medium tabular', value === UNAVAILABLE ? 'text-fg-3' : tone ?? 'text-fg')}>{value}</span>
     </div>
   );
 }
@@ -49,9 +50,9 @@ export function OosPanel({ oos }: { oos: OosResult }) {
   if (!oos.available) {
     return (
       <div className="rounded-xl well p-4">
-        <h4 className="mb-2 flex items-center gap-1.5 text-caption text-fg-3">
+        <h3 className="mb-2 flex items-center gap-1.5 text-caption text-fg-3">
           <SplitSquareHorizontal size={12} /> In-sample vs out-of-sample
-        </h4>
+        </h3>
         <p className="text-caption text-fg-3">{oos.reason}</p>
       </div>
     );
@@ -64,26 +65,28 @@ export function OosPanel({ oos }: { oos: OosResult }) {
 
   return (
     <div className="rounded-xl well p-4">
-      <h4 className="mb-3 flex flex-wrap items-center gap-2 border-b border-line pb-2 text-caption text-fg-3">
+      <h3 className="mb-3 flex flex-wrap items-center gap-2 border-b border-line pb-2 text-caption text-fg-3">
         <SplitSquareHorizontal size={12} /> In-sample vs out-of-sample
-        <span className="normal-case tracking-normal text-fg-3/70">
+        <span className="normal-case tracking-normal text-fg-3">
           last {pct(oos.fraction, 0)} held back
         </span>
-      </h4>
+      </h3>
 
       <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
         {halves.map(({ key, label, side }) => {
           const s = side?.summary;
+          // The server sends 0 for these when nothing traded, which would read as a result.
+          const traded = (text: string) => (s?.n_trades === 0 ? 'None' : text);
           return (
             <Column key={key} label={label}>
               <div className="mb-1 text-caption text-fg-3">
-                {shortDate(s?.start)} → {shortDate(s?.end)}
+                {dateRange(s?.start, s?.end)}
               </div>
-              <Row label="CAGR" value={signedPct(s?.cagr)} tone={toneFor(s?.cagr)} />
-              <Row label="Sharpe" value={num(s?.sharpe)} />
-              <Row label="Max drawdown" value={pct(s?.max_dd)} tone="text-down" />
-              <Row label="Trades" value={s?.n_trades ?? '–'} />
-              <Row label="Win rate" value={pct(s?.win_rate, 1)} />
+              <Row label="Return a year" value={signedPct(s?.cagr)} tone={toneFor(s?.cagr)} />
+              <Row label="Sharpe" value={traded(num(s?.sharpe))} />
+              <Row label="Worst drop" value={pct(s?.max_dd)} tone="text-down" />
+              <Row label="Trades" value={traded(num(s?.n_trades, 0))} />
+              <Row label="Win rate" value={traded(pct(s?.win_rate, 1))} />
             </Column>
           );
         })}
@@ -105,9 +108,9 @@ export function MonteCarloPanel({ mc }: { mc: MonteCarlo }) {
   if (!mc.paths) {
     return (
       <div className="rounded-xl well p-4">
-        <h4 className="mb-2 flex items-center gap-1.5 text-caption text-fg-3">
+        <h3 className="mb-2 flex items-center gap-1.5 text-caption text-fg-3">
           <Dices size={12} /> Monte Carlo
-        </h4>
+        </h3>
         <p className="text-caption text-fg-3">{mc.note}</p>
       </div>
     );
@@ -117,12 +120,12 @@ export function MonteCarloPanel({ mc }: { mc: MonteCarlo }) {
 
   return (
     <div className="rounded-xl well p-4">
-      <h4 className="mb-3 flex flex-wrap items-center gap-2 border-b border-line pb-2 text-caption text-fg-3">
+      <h3 className="mb-3 flex flex-wrap items-center gap-2 border-b border-line pb-2 text-caption text-fg-3">
         <Dices size={12} /> Monte Carlo
-        <span className="normal-case tracking-normal text-fg-3/70">
-          {mc.paths.toLocaleString()} resamples of {mc.trades_resampled} trades
+        <span className="normal-case tracking-normal text-fg-3">
+          {num(mc.paths, 0)} resamples of {mc.trades_resampled} trades
         </span>
-      </h4>
+      </h3>
 
       <div className="grid grid-cols-1 gap-3 sm:grid-cols-3">
         <Column label="Total return">
@@ -138,14 +141,14 @@ export function MonteCarloPanel({ mc }: { mc: MonteCarlo }) {
         <Column label="Odds">
           <Row
             label="Profitable" value={pct(mc.prob_profit, 0)}
-            tone={(mc.prob_profit ?? 0) > 0.6 ? 'text-up' : 'text-warn'}
+            tone={(mc.prob_profit ?? 0) > 0.6 ? 'text-up' : undefined}
           />
           <Row
             label={`Drawdown past ${pct(mc.ruin_threshold, 0)}`}
             value={pct(mc.prob_ruin, 1)}
             tone={ruinHigh ? 'text-down' : 'text-up'}
           />
-          <Row label="CAGR, median" value={signedPct(mc.cagr?.median)} tone={toneFor(mc.cagr?.median)} />
+          <Row label="Median return a year" value={signedPct(mc.cagr?.median)} tone={toneFor(mc.cagr?.median)} />
         </Column>
       </div>
 

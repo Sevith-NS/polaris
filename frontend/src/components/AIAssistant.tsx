@@ -3,39 +3,34 @@
 import clsx from 'clsx';
 import Image from 'next/image';
 import { usePathname } from 'next/navigation';
-import { Fragment, useEffect, useRef, useState, type FormEvent, type ReactNode } from 'react';
+import { useEffect, useRef, useState, type FormEvent, type ReactNode } from 'react';
+import { Button } from '@/components/ui/Button';
 import { PanelLeft, Send, SquarePen, X } from '@/components/ui/icons';
 import { Spinner } from '@/components/ui/Spinner';
 import { Tooltip } from '@/components/ui/Tooltip';
+import { usePortfolioSelection } from '@/components/portfolio/selection';
 import { usePortfolio } from '@/context/PortfolioContext';
-import { ApiError, DATA_UNAVAILABLE, apiGet, apiStream, errorMessage } from '@/lib/api';
+import { ApiError, apiGet, errorMessage } from '@/lib/api';
+import { scopeLine, streamChat, suggestionsFor } from '@/lib/assistant';
 import { readStorage, useBrowserValue, useMediaQuery, writeStorage } from '@/lib/browser';
-import { readSseStream } from '@/lib/sse';
-import type { ChatEvent, ChatThread } from '@/types/chat';
+import { readChatText } from '@/lib/chatText';
+import { chatPortfolio } from '@/lib/positions';
+import type { ChatThread } from '@/types/chat';
 import { ChatHistory } from './ChatHistory';
 
-type ChatMessage = { role: 'user' | 'assistant'; content: string; error?: boolean };
+/** `retry` on a failed answer: asking again can help (it can't once a limit is reached). */
+type ChatMessage = { role: 'user' | 'assistant'; content: string; error?: boolean; retry?: boolean };
 
 const PANE_KEY = 'flint.assistant.chats-pane';
 
-const SUGGESTIONS = [
-  'How risky is my portfolio right now?',
-  'Explain this trade plan in plain words',
-  'What would make this setup wrong?',
-];
-
-/**
- * Model text is rendered as plain React text, never as HTML: **bold** and
- * bullet lines are the only formatting, parsed into elements here.
- */
+/** Model text is drawn as plain React text, never as HTML (lib/chatText.ts says what is kept of its formatting). */
 function render(text: string): ReactNode {
-  return text.split('\n').map((line, i) => {
-    const bullet = /^\s*[-*•]\s+/.test(line);
-    const body = line.replace(/^\s*[-*•]\s+/, '');
-    const parts = body.split(/\*\*(.+?)\*\*/g).map((p, j) =>
-      j % 2 ? <strong key={j} className="font-medium text-fg">{p}</strong> : <Fragment key={j}>{p}</Fragment>);
-    return <p key={i} className={clsx('min-h-[0.75em]', bullet && 'pl-4 -indent-3')}>{bullet && '• '}{parts}</p>;
-  });
+  return readChatText(text).map(({ kind, parts }, i) => (
+    <p key={i} className={clsx('min-h-[0.75em]', kind === 'bullet' && 'pl-4 -indent-3', kind === 'heading' && 'font-medium text-fg')}>
+      {kind === 'bullet' && '• '}
+      {parts.map((p, j) => (p.bold ? <strong key={j} className="font-medium text-fg">{p.text}</strong> : p.text))}
+    </p>
+  ));
 }
 
 export default function AIAssistant() {
@@ -48,6 +43,8 @@ export default function AIAssistant() {
   // The chats pane: beside the chat from md up, over it on a phone. Remembered per browser.
   const wide = useMediaQuery('(min-width: 768px)');
   const storedPane = useBrowserValue(() => readStorage(PANE_KEY) === 'open', false);
+  // Below sm the chat fills the screen, so it is modal: focus stays in it and the page behind can't be reached.
+  const phone = !useMediaQuery('(min-width: 640px)', true);
   const [paneOverride, setPaneOverride] = useState<boolean | null>(null);
   const paneOpen = paneOverride ?? (storedPane && wide);
   const [listKey, setListKey] = useState(0);
@@ -55,7 +52,14 @@ export default function AIAssistant() {
   const scrollRef = useRef<HTMLDivElement>(null);
   const inputRef = useRef<HTMLTextAreaElement>(null);
   const launcherRef = useRef<HTMLButtonElement>(null);
-  const { book, positions } = usePortfolio();
+  const wasOpen = useRef(false);
+  // Goes up with each question and each change of chat, so an answer still arriving for the last one is dropped.
+  const turn = useRef(0);
+  const panelRef = useRef<HTMLDialogElement>(null);
+  const paneButtonRef = useRef<HTMLButtonElement>(null);
+  const newChatRef = useRef<HTMLButtonElement>(null);
+  const { book } = usePortfolio();
+  const { selection } = usePortfolioSelection();
   const pathname = usePathname();
   const symbol = pathname?.startsWith('/s/') ? decodeURIComponent(pathname.split('/')[2] ?? '') || undefined : undefined;
 
@@ -70,30 +74,52 @@ export default function AIAssistant() {
     if (wide) writeStorage(PANE_KEY, next ? 'open' : 'closed');
   };
 
+  const close = () => setOpen(false);
+
+  // The native <dialog>, as in ui/Sheet: modal on a phone, beside the page from sm up.
+  useEffect(() => {
+    const panel = panelRef.current;
+    if (!open || !panel) return;
+    if (phone) panel.showModal(); else panel.show();
+    inputRef.current?.focus();
+    const root = document.documentElement;
+    const prev = root.style.overflow;
+    if (phone) root.style.overflow = 'hidden'; // a modal <dialog> doesn't stop the page behind it from scrolling
+    return () => { root.style.overflow = prev; panel.close(); };
+  }, [open, phone]);
+
   useEffect(() => {
     if (!open) return;
-    inputRef.current?.focus();
-    const onKey = (e: KeyboardEvent) => { if (e.key === 'Escape') close(); };
+    const onKey = (e: KeyboardEvent) => {
+      // Escape in a popover or dialog over the page closes that one, not the chat beside it.
+      if (e.key === 'Escape' && !e.defaultPrevented && !document.querySelector('dialog:modal:not([aria-labelledby="assistant-h"])')) close();
+    };
     window.addEventListener('keydown', onKey);
     return () => window.removeEventListener('keydown', onKey);
   }, [open]);
 
-  function close() {
-    setOpen(false);
-    launcherRef.current?.focus();
-  }
+  // Closing gives focus back to the button, once it is on the page again: it exists only while the chat is closed.
+  useEffect(() => {
+    if (open) wasOpen.current = true;
+    else if (wasOpen.current) launcherRef.current?.focus();
+  }, [open]);
 
   const send = async (text?: string, e?: FormEvent) => {
     e?.preventDefault();
     const content = (text ?? input).trim().slice(0, 4000);
     if (!content || loading) return;
-    const next: ChatMessage[] = [...messages.filter((m) => !m.error), { role: 'user', content }];
+    const past = messages.filter((m) => !m.error);
+    // Asked again after a failure: the question is there already.
+    if (past.at(-1)?.role === 'user' && past.at(-1)?.content === content) past.pop();
+    const next: ChatMessage[] = [...past, { role: 'user', content }];
     setMessages(next);
     setInput('');
     setLoading(true);
+    const mine = ++turn.current;
+    const here = () => turn.current === mine;
     const saved = (id: string | null) => {
       if (!id) return;
-      setThreadId(id);
+      if (here()) setThreadId(id);
       setListKey((k) => k + 1);
       // A new chat is named by the server just after this reply; look again for the name.
       if (!threadId) {
@@ -101,59 +127,69 @@ export default function AIAssistant() {
         titleTimer.current = window.setTimeout(() => setListKey((k) => k + 1), 5000);
       }
     };
-    const reply = { started: false, failure: '' };
+    let started = false;
     try {
-      const res = await apiStream('/api/ai-chat', {
+      // The reply fills in as the model writes it.
+      saved(await streamChat({
         messages: next.slice(-20).map(({ role, content: c }) => ({ role, content: c })),
         thread_id: threadId ?? undefined,
         symbol,
-        portfolio: {
-          currency: book?.account.currency,
-          cash_balance: book ? Number(book.cash) : undefined,
-          positions: positions.slice(0, 12).map((p) => ({ symbol: p.symbol, quantity: p.shares, average_cost: p.averagePrice })),
-        },
-        stream: true,
-      });
-      // The reply fills in as the model writes it.
-      await readSseStream<ChatEvent>(res, (ev) => {
-        if (ev.type === 'delta') {
-          const first = !reply.started;
-          reply.started = true;
-          setMessages((m) => (first ? [...m, { role: 'assistant', content: ev.text }]
-            : [...m.slice(0, -1), { ...m[m.length - 1], content: m[m.length - 1].content + ev.text }]));
-        } else if (ev.type === 'error') reply.failure = ev.message;
-        else saved(ev.thread_id);
-      });
-      if (reply.failure || !reply.started) throw new ApiError(reply.failure || DATA_UNAVAILABLE, 503, 'unavailable');
+        portfolio: book ? chatPortfolio(book, symbol) : undefined,
+      }, (text) => {
+        if (!here()) return;
+        const first = !started;
+        started = true;
+        setMessages((m) => (first ? [...m, { role: 'assistant', content: text }]
+          : [...m.slice(0, -1), { ...m[m.length - 1], content: m[m.length - 1].content + text }]));
+      }));
     } catch (err) {
+      if (!here()) return;
       // The chat was deleted elsewhere: the next question starts a new one.
       if (err instanceof ApiError && err.status === 404) setThreadId(null);
       // A cut-off answer is replaced, not left half said: the server kept nothing of it either.
-      setMessages((m) => [...(reply.started ? m.slice(0, -1) : m), { role: 'assistant', content: errorMessage(err), error: true }]);
+      const retry = !(err instanceof ApiError && err.status === 429);
+      setMessages((m) => [...(started ? m.slice(0, -1) : m), { role: 'assistant', content: errorMessage(err), error: true, retry }]);
     } finally {
-      setLoading(false);
+      if (here()) setLoading(false);
     }
+  };
+  /** Leaves the chat on screen. Its answer, if one is still arriving, is saved by the server and shows up in the list. */
+  const leave = () => {
+    setLoading(false);
+    return ++turn.current;
+  };
+  const askAgain = () => {
+    inputRef.current?.focus(); // the button goes away with the failed answer
+    void send(messages.findLast((m) => m.role === 'user')?.content);
   };
   const writing = loading && messages[messages.length - 1]?.role === 'assistant';
 
   const newChat = () => {
+    leave();
     setMessages([]);
     setThreadId(null);
     if (!wide) setPane(false);
-    inputRef.current?.focus();
+    // Next frame: on a phone the input can't take focus until the pane over it is gone.
+    requestAnimationFrame(() => inputRef.current?.focus());
   };
 
   const openChat = async (id: string) => {
+    const mine = leave();
     try {
       const chat = await apiGet<ChatThread>(`/api/chats/${encodeURIComponent(id)}`);
+      if (turn.current !== mine) return;
       setMessages(chat.messages.map(({ role, content }) => ({ role, content })));
       setThreadId(chat.id);
     } catch (err) {
+      if (turn.current !== mine) return;
       setMessages([{ role: 'assistant', content: errorMessage(err), error: true }]);
       setThreadId(null);
     }
     // On a phone the pane covers the chat, so it gets out of the way once a chat is picked.
-    if (!wide) setPane(false);
+    if (!wide) {
+      setPane(false);
+      paneButtonRef.current?.focus();
+    }
   };
 
   return (
@@ -168,12 +204,12 @@ export default function AIAssistant() {
 
       {open && (
         // 400px of chat, plus a 280px chats pane from md up when it is open.
-        <section role="dialog" aria-modal="false" aria-labelledby="assistant-h"
-                 className={clsx('glass-2 fixed inset-0 z-50 flex flex-col pt-[env(safe-area-inset-top,0px)] sm:inset-auto sm:bottom-6 sm:right-6 sm:h-[min(680px,85vh)] sm:w-[400px] sm:rounded-2xl',
-                   paneOpen && 'md:w-[680px]')}>
+        <dialog ref={panelRef} aria-labelledby="assistant-h" onClose={(e) => { if (!e.currentTarget.open) close(); }}
+                className={clsx('glass-2 fixed inset-0 z-50 m-0 flex h-full max-h-none w-full max-w-none flex-col p-0 pt-[env(safe-area-inset-top,0px)] text-fg sm:inset-auto sm:bottom-6 sm:right-6 sm:h-[min(680px,85vh)] sm:w-[400px] sm:rounded-2xl',
+                  paneOpen && 'md:w-[680px]')}>
           <div className="flex items-center gap-1 border-b border-white/10 px-2 py-2">
             <Tooltip content={paneOpen ? 'Hide chats' : 'Your chats'} placement="bottom">
-              <button type="button" onClick={() => setPane(!paneOpen)} aria-label={paneOpen ? 'Hide chats' : 'Show chats'}
+              <button ref={paneButtonRef} type="button" onClick={() => setPane(!paneOpen)} aria-label={paneOpen ? 'Hide chats' : 'Show chats'}
                       aria-expanded={paneOpen} aria-controls="assistant-chats"
                       className="grid min-h-11 min-w-11 place-items-center rounded-lg text-fg-2 hover:bg-white/[0.06] hover:text-fg aria-expanded:text-fg">
                 <PanelLeft size={18} />
@@ -181,11 +217,12 @@ export default function AIAssistant() {
             </Tooltip>
             <div className="min-w-0 flex-1 px-1">
               <h2 id="assistant-h" className="text-body font-medium">Ask Polaris</h2>
-              <p className="truncate text-caption text-fg-3">{symbol ? `Looking at ${symbol} and your portfolio` : 'Sees your paper portfolio'}</p>
+              <p className="truncate text-caption text-fg-3">{scopeLine(symbol, selection.mode === 'real', Boolean(book))}</p>
             </div>
             <Tooltip content="New chat" placement="bottom">
-              <button type="button" onClick={newChat} aria-label="New chat" disabled={!messages.length && !threadId}
-                      className="grid min-h-11 min-w-11 place-items-center rounded-lg text-fg-2 hover:bg-white/[0.06] hover:text-fg disabled:opacity-40">
+              {/* Never disabled: it takes the focus when the last chat is deleted, and pressing it always leads to the box. */}
+              <button ref={newChatRef} type="button" onClick={newChat} aria-label="New chat"
+                      className="grid min-h-11 min-w-11 place-items-center rounded-lg text-fg-2 hover:bg-white/[0.06] hover:text-fg">
                 <SquarePen size={18} />
               </button>
             </Tooltip>
@@ -200,8 +237,8 @@ export default function AIAssistant() {
             <aside id="assistant-chats" aria-label="Chats"
                    className={clsx('flex flex-col overflow-y-auto px-2 py-3',
                      wide ? 'w-[280px] shrink-0 border-r border-white/10' : 'absolute inset-0 z-10 bg-ink-1')}>
-              <ChatHistory currentId={threadId} refreshKey={listKey} onOpen={openChat}
-                           onDeleted={(id) => { if (id === threadId) { setMessages([]); setThreadId(null); } }} />
+              <ChatHistory currentId={threadId} refreshKey={listKey} onOpen={openChat} newChatRef={newChatRef}
+                           onDeleted={(id) => { if (id === threadId) { leave(); setMessages([]); setThreadId(null); } }} />
             </aside>
           )}
           {/* Under the phone overlay the chat is out of reach, for the keyboard too. */}
@@ -210,10 +247,10 @@ export default function AIAssistant() {
           <div ref={scrollRef} aria-live="polite" aria-busy={writing} className="flex flex-1 flex-col gap-4 overflow-y-auto px-4 py-4 text-body-sm">
             {messages.length === 0 && (
               <div className="flex flex-col gap-3">
-                <p className="text-fg-2">Ask about your positions, risk, or the plan on screen. Answers cite the live numbers Polaris has.</p>
-                {SUGGESTIONS.map((s) => (
+                <p className="text-fg-2">Ask about your paper portfolio, a stock or its plan. Answers are written by AI from the numbers Polaris has. Check any figure against the screen.</p>
+                {suggestionsFor(pathname ?? '').map((s) => (
                   <button key={s} type="button" onClick={() => send(s)}
-                          className="min-h-11 rounded-lg border border-white/10 bg-black/20 px-3 text-left text-fg-2 hover:border-white/25 hover:text-fg">
+                          className="min-h-11 rounded-lg border border-white/10 bg-black/20 px-3 py-2 text-left text-fg-2 hover:border-white/25 hover:text-fg">
                     {s}
                   </button>
                 ))}
@@ -226,6 +263,7 @@ export default function AIAssistant() {
                   m.role === 'user' ? 'border border-line bg-white/[0.06] px-3 py-2 text-fg' : m.error ? 'text-down' : 'text-fg-2')}>
                   {render(m.content)}
                 </div>
+                {m.retry && !loading && <Button variant="secondary" size="sm" onClick={askAgain} className="mt-1 self-start">Ask again</Button>}
               </div>
             ))}
             {loading && !writing && (
@@ -242,7 +280,7 @@ export default function AIAssistant() {
                         onChange={(e) => setInput(e.target.value)}
                         onKeyDown={(e) => { if (e.key === 'Enter' && !e.shiftKey) { e.preventDefault(); void send(); } }}
                         placeholder="Ask about a ticker, your risk, a plan"
-                        className="max-h-32 min-h-11 flex-1 resize-none rounded-lg border border-white/15 bg-black/30 px-3 py-2.5 text-body-sm text-fg placeholder:text-fg-3 focus-visible:border-up" />
+                        className="max-h-32 min-h-11 flex-1 resize-none rounded-lg border border-white/15 bg-black/30 px-3 py-2.5 text-body text-fg placeholder:text-fg-3 focus-visible:border-fg lg:text-body-sm" />
               <button type="submit" disabled={!input.trim() || loading} aria-label="Send"
                       className="grid min-h-11 min-w-11 place-items-center rounded-lg bg-fg text-ink-0 disabled:opacity-40">
                 <Send size={16} />
@@ -252,7 +290,7 @@ export default function AIAssistant() {
           </form>
           </div>
           </div>
-        </section>
+        </dialog>
       )}
     </>
   );

@@ -1,12 +1,18 @@
 'use client';
 
 import Link from 'next/link';
-import Sparkline from '@/components/discover/Sparkline';
 import { Change } from '@/components/ui/Change';
-import { X } from '@/components/ui/icons';
-import { formatMoney, formatPct } from '@/lib/format';
+import { SortHeader } from '@/components/ui/SortHeader';
+import Sparkline, { changeOver } from '@/components/ui/Sparkline';
+import { sortRows } from '@/lib/sort';
+import type { ApiState } from '@/lib/useApi';
 import { useQuotes } from '@/lib/useQuotes';
+import { useSort } from '@/lib/useSort';
 import type { Quote } from '@/types/api';
+import { sortValue, WATCH_KEYS } from './order';
+import { PriceCell } from './PriceCell';
+import { QuotesNote } from './QuotesNote';
+import { RemoveButton } from './RemoveButton';
 
 /** One row: its quote and 1-month closes come from the table's single batch request. */
 function Row({ symbol, q, closes, failed, detail, onRemove }: {
@@ -14,7 +20,7 @@ function Row({ symbol, q, closes, failed, detail, onRemove }: {
 }) {
   const enc = encodeURIComponent(symbol);
   const priced = q?.regularMarketPrice != null;
-  const month = closes && closes.length > 1 ? (closes[closes.length - 1] / closes[0] - 1) * 100 : null;
+  const month = changeOver(closes);
 
   return (
     <tr className="border-b border-white/[0.07] last:border-0">
@@ -26,56 +32,57 @@ function Row({ symbol, q, closes, failed, detail, onRemove }: {
         </Link>
       </th>
       <td className="whitespace-nowrap py-2 text-right tabular">
-        {priced ? <span className={q.stale ? 'text-warn' : ''} title={q.stale ? 'Stale price' : undefined}>
-              {formatMoney(q.regularMarketPrice, q.currency)}
-            </span>
-          : q || failed ? <span className="text-fg-3">Unavailable</span>
-          : <span className="skeleton ml-auto block h-3 w-16" aria-label="Loading" />}
+        <PriceCell q={q} failed={failed} />
       </td>
       <td className="whitespace-nowrap py-2 pl-2 text-right">{priced ? <Change pct={q.regularMarketChangePercent} /> : null}</td>
       <td className="hidden py-2 pl-4 sm:table-cell">
         {month === null ? (q || failed ? <span className="block text-right text-caption text-fg-3">No chart</span> : null) : (
-          <span className="flex items-center gap-3">
-            <Sparkline data={closes} className="h-8 w-24" />
-            <span className="w-16 text-right text-caption text-fg-2 tabular">{formatPct(month, 1)}</span>
+          <span className="flex items-center justify-end gap-3">
+            <Sparkline data={closes} className="h-8 w-24 shrink-0" />
+            <Change pct={month} className="min-w-20 justify-end" />
           </span>
         )}
       </td>
       {onRemove && (
         <td className="py-2 text-right">
-          <button type="button" onClick={() => onRemove(symbol)} aria-label={`Remove ${symbol}`}
-                  className="ml-auto grid min-h-11 min-w-11 place-items-center text-fg-3 hover:text-fg">
-            <X size={14} />
-          </button>
+          <RemoveButton symbol={symbol} onRemove={onRemove} className="ml-auto" />
         </td>
       )}
     </tr>
   );
 }
 
-/** Without `onRemove` the table is read-only (broker watchlists). `details` adds a line under a symbol. */
-export function WatchlistTable({ name, symbols, details, onRemove }: {
-  name: string; symbols: string[]; details?: Record<string, string>; onRemove?: (s: string) => void;
+/**
+ * Without `onRemove` the table is read-only (broker watchlists). `details` adds a line under a symbol.
+ * `list` is the request the symbols came from, so a failed refresh of it or the prices is said once.
+ */
+export function WatchlistTable({ name, symbols, details, list, onRemove }: {
+  name: string; symbols: string[]; details?: Record<string, string>; list?: ApiState<unknown>; onRemove?: (s: string) => void;
 }) {
-  const { quotes, closes, error } = useQuotes(symbols);
+  const prices = useQuotes(symbols);
+  const { quotes, closes, error } = prices;
+  const [sort, setSort] = useSort(WATCH_KEYS);
   return (
+    <>
+    <QuotesNote prices={prices} list={list} />
     <div className="overflow-x-auto">
       <table className="w-full text-table">
-        <caption className="sr-only">{name}: last price, change today and over one month</caption>
+        <caption className="sr-only">{name}, with the last price, the day&apos;s change, and one month</caption>
         <thead>
           <tr className="border-b border-white/10 text-left text-caption text-fg-3">
-            <th scope="col" className="py-2 font-normal">Symbol</th>
+            <SortHeader id="symbol" sort={sort} onSort={setSort} first="asc" align="left">Symbol</SortHeader>
             <th scope="col" className="py-2 text-right font-normal">Last</th>
-            <th scope="col" className="py-2 text-right font-normal">Today</th>
-            <th scope="col" className="hidden py-2 pl-4 text-right font-normal sm:table-cell">1 month</th>
+            <SortHeader id="today" sort={sort} onSort={setSort} className="pl-2">Day</SortHeader>
+            <SortHeader id="month" sort={sort} onSort={setSort} className="hidden pl-4 sm:table-cell">1 month</SortHeader>
             {onRemove && <th scope="col" className="w-11 py-2"><span className="sr-only">Remove</span></th>}
           </tr>
         </thead>
         <tbody>
-          {symbols.map((s) => <Row key={s} symbol={s} q={quotes[s]} closes={closes[s]} failed={Boolean(error)}
+          {sortRows(symbols, sort, (s, key) => sortValue(s, key, quotes, closes)).map((s) => <Row key={s} symbol={s} q={quotes[s]} closes={closes[s]} failed={Boolean(error)}
                                    detail={details?.[s]} onRemove={onRemove} />)}
         </tbody>
       </table>
     </div>
+    </>
   );
 }

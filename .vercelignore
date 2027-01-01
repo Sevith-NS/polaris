@@ -1,0 +1,5 @@
+# For a deploy from this folder with Vercel's own program, which reads only this file.
+frontend/src/paid*
+frontend/.data/
+.env*
+!.env.example

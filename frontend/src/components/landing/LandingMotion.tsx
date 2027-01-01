@@ -5,6 +5,7 @@ import gsap from 'gsap';
 import { ScrollTrigger } from 'gsap/ScrollTrigger';
 import { SplitText } from 'gsap/SplitText';
 import { useGSAP } from '@gsap/react';
+import { PHONE } from './HeroBackground';
 import type LocomotiveScroll from 'locomotive-scroll';
 import 'locomotive-scroll/locomotive-scroll.css';
 
@@ -26,23 +27,28 @@ export function LandingMotion({ children }: { children: React.ReactNode }) {
 
     mm.add(
       {
+        always: 'all', // without it, a small screen with reduced motion matches nothing and none of this runs
         motion: '(prefers-reduced-motion: no-preference)',
         desktop: '(min-width: 1024px)',
         tall: '(min-height: 700px)',
+        upright: PHONE,
       },
       (ctx) => {
-        const { motion, desktop, tall } = ctx.conditions as { motion: boolean; desktop: boolean; tall: boolean };
+        const { motion, desktop, tall, upright } = ctx.conditions as Record<'motion' | 'desktop' | 'tall' | 'upright', boolean>;
         el.dataset.motion = motion ? 'on' : 'off';
         q<HTMLVideoElement>('[data-hero-video]').forEach((v) => {
-          if (motion) v.play().catch(() => {}); // autoplay can be refused; the poster stays
+          // A video reads its <source media> only once, so a phone that was turned has to ask again.
+          if (v.currentSrc && v.currentSrc.includes('still-phone') !== upright) v.load();
+          if (motion) v.play().catch(() => {}); // autoplay can be refused; the still picture stays
           else v.pause();
         });
         // Not motion, just brightness tied to scroll, so it runs for everyone:
-        // past the hero the video dims to 72% black and section text stays AA.
+        // the video dims to 72% black and section text stays AA. It's dark by the middle of
+        // the hero, because the facts at its foot scroll over the brightest part of the sky.
         gsap.to(q('[data-video-dim]'), {
           opacity: 0.72,
           ease: 'none',
-          scrollTrigger: { trigger: q('[data-hero]')[0], start: 'center top', end: 'bottom top', scrub: true },
+          scrollTrigger: { trigger: q('[data-hero]')[0], start: '20% top', end: '50% top', scrub: true },
         });
         if (!motion) return;
         const pinning = desktop && tall;
@@ -86,14 +92,19 @@ export function LandingMotion({ children }: { children: React.ReactNode }) {
 
         /* --------------------------------------- headings and reveals -- */
         q('[data-split]').forEach((node) => {
+          gsap.set(node, { background: 'none' }); // its lines have the silver from here on, see .silver-line
           SplitText.create(node, {
             type: 'lines',
             mask: 'lines',
+            linesClass: 'silver-line',
             autoSplit: true,
-            onSplit: (self) => gsap.from(self.lines, {
-              yPercent: 105, duration: 1.1, stagger: 0.08, ease: 'expo.out',
-              scrollTrigger: { trigger: node, start: 'top 85%', toggleActions: 'play none none reverse' },
-            }),
+            onSplit: (self) => {
+              gsap.set(self.lines, { '--line': (i: number) => i, '--lines': self.lines.length });
+              return gsap.from(self.lines, {
+                yPercent: 105, duration: 1.1, stagger: 0.08, ease: 'expo.out',
+                scrollTrigger: { trigger: node, start: 'top 85%', toggleActions: 'play none none reverse' },
+              });
+            },
           });
         });
         q('[data-reveal]').forEach((node) => {

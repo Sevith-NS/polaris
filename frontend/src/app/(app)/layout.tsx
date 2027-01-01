@@ -1,11 +1,8 @@
 import { auth } from '@clerk/nextjs/server';
 import { redirect } from 'next/navigation';
-import { Suspense, type ReactNode } from 'react';
-import AIAssistant from '@/components/AIAssistant';
-import { AppShell } from '@/components/shell/AppShell';
-import { UserStorage } from '@/components/shell/UserStorage';
-import { ToastProvider } from '@/components/ui/Toast';
-import { PortfolioProvider } from '@/context/PortfolioContext';
+import type { ReactNode } from 'react';
+import { SignedInFrame } from '@/components/shell/SignedInFrame';
+import { unlocked } from '@/lib/access';
 import { serverGet } from '@/lib/server-api';
 import type { Profile } from '@/types/api';
 
@@ -15,20 +12,11 @@ import type { Profile } from '@/types/api';
  */
 export default async function SignedInLayout({ children }: { children: ReactNode }) {
   const { userId } = await auth.protect();
-  const profile = await serverGet<Profile>('/api/me');
+  // A slow API (waking up, or down) must not leave the tab blank: past this the
+  // page is sent without a profile, and PortfolioProvider asks again.
+  const profile = await serverGet<Profile>('/api/me', { timeout: 1500 });
   // An API outage should not bounce people to onboarding; only a real "not yet".
   if (profile && !profile.onboarded) redirect('/onboarding');
 
-  return (
-    <UserStorage userId={userId}>
-      <ToastProvider>
-        <PortfolioProvider initialProfile={profile}>
-          <AppShell>{children}</AppShell>
-          <Suspense fallback={null}>
-            <AIAssistant />
-          </Suspense>
-        </PortfolioProvider>
-      </ToastProvider>
-    </UserStorage>
-  );
+  return <SignedInFrame userId={userId} profile={profile} locked={!(await unlocked())}>{children}</SignedInFrame>;
 }

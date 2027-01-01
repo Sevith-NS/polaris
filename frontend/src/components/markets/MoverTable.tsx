@@ -31,7 +31,7 @@ export function MoverTable({ items, caption, extraLabel }: { items: MoverItem[];
           <th scope="col" className="py-2 font-normal">Symbol</th>
           {extraLabel && <th scope="col" className="py-2 pl-3 text-right font-normal">{extraLabel}</th>}
           <th scope="col" className="py-2 pl-3 text-right font-normal">Last</th>
-          <th scope="col" className="py-2 pl-3 text-right font-normal">Today</th>
+          <th scope="col" className="py-2 pl-3 text-right font-normal">Day</th>
         </tr>
       </thead>
       <tbody>

@@ -41,7 +41,7 @@ export function PageHeader({
 }) {
   const Heading = level === 1 ? 'h1' : 'h2';
   return (
-    <header className={clsx('mb-8', className)}>
+    <header className={className}>
       <div className="flex flex-col gap-5 sm:flex-row sm:items-start sm:justify-between">
         <div className="min-w-0">
           {eyebrow && (
@@ -54,7 +54,7 @@ export function PageHeader({
             {title}
           </Heading>
           {description && (
-            <p className="mt-3 max-w-2xl text-body-sm text-fg-2">
+            <p className="mt-1 max-w-2xl text-body-sm text-fg-2">
               {description}
             </p>
           )}

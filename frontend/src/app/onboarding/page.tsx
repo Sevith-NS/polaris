@@ -4,59 +4,24 @@ import clsx from 'clsx';
 import Link from 'next/link';
 import { useRouter } from 'next/navigation';
 import { useEffect, useRef, useState } from 'react';
-import { Wordmark } from '@/components/shell/AppShell';
+import { LegalLinks } from '@/app/legal/LegalLinks';
+import { Wordmark } from '@/components/shell/Wordmark';
 import { Button } from '@/components/ui/Button';
 import { Field, describedBy, inputClass } from '@/components/ui/Field';
 import { apiPost, errorMessage } from '@/lib/api';
 import { useBrowserValue } from '@/lib/browser';
+import { CURRENCIES, guessCurrency } from '@/lib/currency';
 import { formatMoney } from '@/lib/format';
+import { MARKETS_NOTE, OFFERED_MARKETS, toggled } from '@/lib/markets';
 import type { Market } from '@/types/api';
-
-const CURRENCIES = [
-  { code: 'INR', name: 'Indian rupee', cash: 1_000_000 },
-  { code: 'USD', name: 'US dollar', cash: 100_000 },
-  { code: 'EUR', name: 'Euro', cash: 92_000 },
-  { code: 'GBP', name: 'British pound', cash: 78_000 },
-  { code: 'SGD', name: 'Singapore dollar', cash: 130_000 },
-  { code: 'AED', name: 'UAE dirham', cash: 367_000 },
-  { code: 'JPY', name: 'Japanese yen', cash: 15_000_000 },
-  { code: 'AUD', name: 'Australian dollar', cash: 150_000 },
-  { code: 'CAD', name: 'Canadian dollar', cash: 137_000 },
-  { code: 'CHF', name: 'Swiss franc', cash: 88_000 },
-  { code: 'HKD', name: 'Hong Kong dollar', cash: 780_000 },
-] as const;
-
-const MARKETS: { id: Market; label: string; hint: string }[] = [
-  { id: 'india', label: 'India', hint: 'NSE and BSE' },
-  { id: 'us', label: 'United States', hint: 'NYSE and Nasdaq' },
-  { id: 'europe', label: 'Europe', hint: 'LSE, Xetra, Euronext' },
-  { id: 'asia', label: 'Asia Pacific', hint: 'Tokyo, Hong Kong, Singapore' },
-  { id: 'crypto', label: 'Crypto', hint: 'Bitcoin, Ether and majors' },
-  { id: 'fx', label: 'Currencies', hint: 'Major FX pairs' },
-  { id: 'commodities', label: 'Commodities', hint: 'Gold, oil, metals' },
-  { id: 'bonds', label: 'Bonds and rates', hint: 'Government yields' },
-];
-
-function guessCurrency(): string {
-  try {
-    const region = new Intl.Locale(navigator.language).maximize().region;
-    const byRegion: Record<string, string> = {
-      IN: 'INR', US: 'USD', GB: 'GBP', SG: 'SGD', AE: 'AED', JP: 'JPY', AU: 'AUD', CA: 'CAD', CH: 'CHF', HK: 'HKD',
-      DE: 'EUR', FR: 'EUR', NL: 'EUR', ES: 'EUR', IT: 'EUR', IE: 'EUR',
-    };
-    return (region && byRegion[region]) || 'USD';
-  } catch {
-    return 'USD';
-  }
-}
 
 const STEPS = ['Currency', 'Markets', 'Risk'] as const;
 
 export default function Onboarding() {
   const router = useRouter();
   const [step, setStep] = useState(0);
-  // Defaults come from the browser's locale; a choice the person makes wins.
-  const guessed = useBrowserValue(guessCurrency, 'USD');
+  // Defaults come from the browser's time zone and language; a choice the person makes wins.
+  const guessed = useBrowserValue(() => guessCurrency(Intl.DateTimeFormat().resolvedOptions().timeZone, navigator.language), 'USD');
   const [currencyChoice, setCurrency] = useState<string | null>(null);
   const currency = currencyChoice ?? guessed;
   const [marketsChoice, setMarkets] = useState<Market[] | null>(null);
@@ -105,7 +70,7 @@ export default function Onboarding() {
   return (
     <div className="ambient mx-auto flex min-h-[100dvh] w-full max-w-xl flex-col px-4 pb-10 pt-[calc(1rem+env(safe-area-inset-top,0px))]">
       <header className="flex h-12 items-center justify-between">
-        <Link href="/" aria-label="Polaris, go to the landing page"><Wordmark /></Link>
+        <Link href="/" aria-label="Polaris, go to the landing page" className="flex min-h-11 items-center"><Wordmark /></Link>
         <span className="text-caption text-fg-3">Step {step + 1} of {STEPS.length}</span>
       </header>
 
@@ -124,7 +89,7 @@ export default function Onboarding() {
             <legend className="contents">
               <h1 ref={headingRef} tabIndex={-1} className="text-h3 font-normal tracking-[-0.02em] outline-none">Which currency should Polaris count in?</h1>
             </legend>
-            <p className="text-body-sm text-fg-2">Your paper balance, profit and risk are shown in this currency. Holdings in other currencies are converted at live rates.</p>
+            <p className="text-body-sm text-fg-2">Your paper balance, profit and risk are shown in this currency. Holdings in other currencies are converted at the latest exchange rate. Your paper portfolio keeps it, so check it before you continue. For real holdings you can pick another one later in Settings.</p>
             <div className="grid grid-cols-1 gap-2 sm:grid-cols-2">
               {CURRENCIES.map((c) => (
                 <label key={c.code} className={clsx('flex min-h-12 cursor-pointer items-center gap-3 rounded-lg border px-3 transition-colors duration-fast',
@@ -144,15 +109,15 @@ export default function Onboarding() {
             <legend className="contents">
               <h1 ref={headingRef} tabIndex={-1} className="text-h3 font-normal tracking-[-0.02em] outline-none">Which markets do you trade?</h1>
             </legend>
-            <p className="text-body-sm text-fg-2">These shape your default lists and market views. You can trade anything either way, and change this later in Settings.</p>
+            <p className="text-body-sm text-fg-2">{MARKETS_NOTE} You can change this later in Settings.</p>
             <div className="grid grid-cols-1 gap-2 sm:grid-cols-2">
-              {MARKETS.map((m) => {
+              {OFFERED_MARKETS.map((m) => {
                 const on = markets.includes(m.id);
                 return (
                   <label key={m.id} className={clsx('flex min-h-14 cursor-pointer items-center gap-3 rounded-lg border px-3 py-2 transition-colors duration-fast',
                     on ? 'border-fg bg-white/[0.06]' : 'border-white/15 hover:border-white/30')}>
                     <input type="checkbox" checked={on} className="accent-fg"
-                           onChange={() => setMarkets(on ? markets.filter((x) => x !== m.id) : [...markets, m.id])} />
+                           onChange={() => setMarkets(toggled(markets, m.id))} />
                     <span className="flex flex-col">
                       <span className="text-body-sm font-medium">{m.label}</span>
                       <span className="text-caption text-fg-3">{m.hint}</span>
@@ -167,7 +132,7 @@ export default function Onboarding() {
         {step === 2 && (
           <div className="flex flex-col gap-5">
             <h1 ref={headingRef} tabIndex={-1} className="text-h3 font-normal tracking-[-0.02em] outline-none">How much will you risk on one trade?</h1>
-            <p className="text-body-sm text-fg-2">Polaris sizes every suggested position so that if the stop is hit, you lose this share of your balance. Most disciplined traders use 0.5% to 2%.</p>
+            <p className="text-body-sm text-fg-2">Used to work out the size in every plan. If the stop is hit, you lose about this share of your balance.</p>
             <Field id="risk" label="Risk per trade (%)" error={riskError}
                    hint={Number.isFinite(riskNum * cashNum) && !riskError && !cashError
                      ? `That is ${formatMoney((riskNum / 100) * cashNum, currency, 0)} at risk per trade.` : undefined}>
@@ -196,6 +161,7 @@ export default function Onboarding() {
               </Button>}
         </div>
       </main>
+      <LegalLinks className="mt-4 justify-center" />
     </div>
   );
 }

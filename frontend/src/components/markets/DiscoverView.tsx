@@ -14,11 +14,14 @@ import { useUniverse, useUniverses } from '@/components/markets/universe';
 import { Change } from '@/components/ui/Change';
 import { Segmented } from '@/components/ui/Segmented';
 import { Select } from '@/components/ui/Select';
-import { EmptyState, ErrorState, LoadingBlock } from '@/components/ui/States';
-import { formatMoney, formatNumber } from '@/lib/format';
+import { SortHeader, SortPicker } from '@/components/ui/SortHeader';
+import { EmptyState, ErrorState, LoadingBlock, StaleNote } from '@/components/ui/States';
+import { formatMoney, formatNumber, UNAVAILABLE } from '@/lib/format';
+import { sortRows, type Sort } from '@/lib/sort';
 import { useApi } from '@/lib/useApi';
+import { useSort } from '@/lib/useSort';
 import type {
-  DiscoverResponse, HorizonTagId, LevelSide, LevelsResponse, ScreenRunResponse, ScreensListResponse,
+  DiscoverResponse, HorizonTagId, LevelSide, LevelsResponse, ScreenColumn, ScreenMatch, ScreenRunResponse, ScreensListResponse,
 } from '@/types/discover';
 
 type View = 'ideas' | 'levels' | 'screens';
@@ -44,7 +47,7 @@ function Ideas({ data, tag, onTag }: { data: DiscoverResponse; tag: HorizonTagId
     return n;
   }, [data]);
   const present = TAG_ORDER.filter((id) => counts[id] > 0);
-  // A tag the new universe doesn't have falls back to All.
+  // A tag the new list doesn't have falls back to All.
   const active = tag !== 'all' && counts[tag] ? tag : 'all';
   const shown = active === 'all' ? data.cards : data.cards.filter((c) => c.tags.some((t) => t.id === active));
 
@@ -72,7 +75,7 @@ function Levels({ data }: { data: LevelsResponse }) {
   if (!data.rows.length) {
     return (
       <EmptyState title={`Nothing in ${data.universe_label} is at a level right now`}>
-        Every name is too far from its nearest respected level. Try another universe or both sides.
+        Every price here is too far from a level it has respected. Try another list or both sides.
       </EmptyState>
     );
   }
@@ -88,7 +91,21 @@ function Levels({ data }: { data: LevelsResponse }) {
   );
 }
 
-function ScreenResults({ run }: { run: ScreenRunResponse }) {
+function orderLine(sort: Sort | null, columns: ScreenColumn[]): string {
+  if (!sort) return 'Listed A to Z, not ranked.';
+  if (sort.key === 'symbol') return `Sorted by symbol, ${sort.dir === 'asc' ? 'A to Z' : 'Z to A'}.`;
+  const column = columns.find((c) => c.key === sort.key)?.label.replace(/ %$/, '');
+  const name = sort.key === 'last' ? 'last price' : sort.key === 'today' ? "the day's change"
+    : column?.replace(/^[A-Z](?=[a-z])/, (first) => first.toLowerCase()); // RSI and MACD keep their capitals
+  return `Sorted by ${name}, ${sort.dir === 'desc' ? 'highest' : 'lowest'} first.`;
+}
+
+const sortValue = (m: ScreenMatch, key: string) =>
+  (key === 'symbol' ? m.symbol : key === 'last' ? m.price : key === 'today' ? m.change_1d_pct : m.values[key]);
+
+export function ScreenResults({ run }: { run: ScreenRunResponse }) {
+  // A column the next screen doesn't have falls back to A to Z.
+  const [sort, setSort] = useSort(['symbol', 'last', 'today', ...run.columns.map((c) => c.key)]);
   if (!run.matched) {
     return (
       <EmptyState title={`No matches in ${run.universe_label} right now`}>
@@ -99,43 +116,55 @@ function ScreenResults({ run }: { run: ScreenRunResponse }) {
   // The backend rounds per column (RSI to 1 place, day counts to 0). JSON drops a trailing .0,
   // so each column shows the most places any of its values has.
   const digits = Object.fromEntries(run.columns.map((c) => [c.key, Math.max(0, ...run.matches.map((m) => decimals(m.values[c.key])))]));
+  const shown = (m: ScreenMatch, key: string) => (m.values[key] == null ? UNAVAILABLE : formatNumber(m.values[key], digits[key]));
   return (
     <>
       <p className="text-caption text-fg-3 tabular">
-        {run.matched} of {run.scanned} match. Listed A to Z, not ranked.
+        {run.matched} of {run.scanned} match. {orderLine(sort, run.columns)}
       </p>
+      <SortPicker sort={sort} onSort={setSort} className="sm:hidden" columns={[
+        { id: 'symbol', label: 'Symbol', first: 'asc' }, { id: 'last', label: 'Last price' }, { id: 'today', label: 'Day' },
+        ...run.columns.map((c) => ({ id: c.key, label: c.label })),
+      ]} />
       <div className="overflow-x-auto">
         <table className="w-full text-table">
           <caption className="sr-only">{`${run.screen.name} matches in ${run.universe_label}`}</caption>
           <thead>
             <tr className="border-b border-white/10 text-left text-caption text-fg-3">
-              <th scope="col" className="py-2 font-normal">Symbol</th>
-              <th scope="col" className="py-2 pl-4 text-right font-normal">Last</th>
-              <th scope="col" className="py-2 pl-4 text-right font-normal">Today</th>
+              <SortHeader id="symbol" sort={sort} onSort={setSort} first="asc" align="left">Symbol</SortHeader>
+              <SortHeader id="last" sort={sort} onSort={setSort} className="pl-3">Last</SortHeader>
+              <SortHeader id="today" sort={sort} onSort={setSort} className="pl-3">Day</SortHeader>
               {run.columns.map((c) => (
-                <th key={c.key} scope="col" className="whitespace-nowrap py-2 pl-4 text-right font-normal">{c.label}</th>
+                <SortHeader key={c.key} id={c.key} sort={sort} onSort={setSort} className="hidden pl-3 sm:table-cell [&>button]:whitespace-normal [&>button]:text-right xl:[&>button]:whitespace-nowrap">{c.label}</SortHeader>
               ))}
             </tr>
           </thead>
           <tbody>
-            {run.matches.map((m) => (
+            {sortRows(run.matches, sort, sortValue).map((m) => (
               <tr key={m.symbol} className="border-b border-white/[0.07] last:border-0">
-                <th scope="row" className="py-1 pr-2 text-left font-normal">
+                <th scope="row" className="w-full max-w-0 py-1 text-left font-normal sm:min-w-28">
                   <Link href={`/s/${encodeURIComponent(m.symbol)}`} className="flex min-h-11 flex-col justify-center hover:underline">
-                    <span className="flex items-center gap-1.5">
-                      <span className="ticker">{m.symbol}</span>
+                    <span className="flex flex-wrap items-center gap-x-1.5">
+                      <span className="ticker min-w-0 break-words">{m.symbol}</span>
                       {!m.volume_confirmed && (
                         <span className="rounded border border-warn/40 px-1 text-caption text-warn">Price only</span>
                       )}
                     </span>
-                    <span className="max-w-56 truncate text-caption text-fg-3">{m.name}</span>
+                    <span className="truncate text-caption text-fg-3">{m.name}</span>
+                    {/* A phone has no room for these columns. */}
+                    <span className="flex flex-wrap gap-x-2 text-caption text-fg-2 tabular sm:hidden">
+                      {run.columns.map((c) => {
+                        const percent = c.label.endsWith(' %') && m.values[c.key] != null;
+                        return <span key={c.key}><span className="text-fg-3">{c.label.replace(/ %$/, '')}</span> {shown(m, c.key)}{percent && '%'}</span>;
+                      })}
+                    </span>
                   </Link>
                 </th>
-                <td className="whitespace-nowrap py-1 pl-4 text-right tabular">{formatMoney(m.price, m.currency)}</td>
-                <td className="whitespace-nowrap py-1 pl-4 text-right"><Change pct={m.change_1d_pct} /></td>
+                <td className="whitespace-nowrap py-1 pl-3 text-right tabular">{formatMoney(m.price, m.currency)}</td>
+                <td className="whitespace-nowrap py-1 pl-3 text-right"><Change pct={m.change_1d_pct} /></td>
                 {run.columns.map((c) => (
-                  <td key={c.key} className="whitespace-nowrap py-1 pl-4 text-right tabular text-fg-2">
-                    {m.values[c.key] == null ? 'Unavailable' : formatNumber(m.values[c.key], digits[c.key])}
+                  <td key={c.key} className="hidden whitespace-nowrap py-1 pl-3 text-right tabular text-fg-2 sm:table-cell">
+                    {shown(m, c.key)}
                   </td>
                 ))}
               </tr>
@@ -164,7 +193,7 @@ function DiscoverContent() {
   const levels = useApi<LevelsResponse>(view === 'levels' ? `/api/levels?universe=${u}&side=${side}` : null);
   const screens = useApi<ScreensListResponse>(view === 'screens' ? '/api/screens' : null);
   const run = useApi<ScreenRunResponse>(
-    view === 'screens' && !screens.error ? `/api/screens/run?id=${encodeURIComponent(screenId)}&universe=${u}` : null,
+    view === 'screens' && (screens.data || !screens.error) ? `/api/screens/run?id=${encodeURIComponent(screenId)}&universe=${u}` : null,
   );
   const universes = useUniverses(ideas.data?.universes ?? levels.data?.universes ?? screens.data?.universes);
 
@@ -173,7 +202,8 @@ function DiscoverContent() {
     category, items: list.filter((s) => s.category === category),
   })).filter((g) => g.items.length);
   const meta = run.data?.screen ?? list.find((s) => s.id === screenId);
-  const current = view === 'ideas' ? ideas.data : view === 'levels' ? levels.data : run.data;
+  const state = view === 'ideas' ? ideas : view === 'levels' ? levels : run;
+  const current = state.data;
 
   return (
     <div className="flex flex-col gap-5">
@@ -181,6 +211,7 @@ function DiscoverContent() {
         <UniversePicker universes={universes} value={universe} onChange={setUniverse} />
         <FreshnessNote asOf={current?.as_of} freshness={current} />
       </div>
+      <StaleNote state={state} />
 
       {view === 'ideas' && (
         ideas.loading && !ideas.data ? <CardsLoading />
@@ -203,7 +234,7 @@ function DiscoverContent() {
       )}
 
       {view === 'screens' && (
-        screens.error ? <ErrorState error={screens.error} title="Couldn't load the screens" onRetry={screens.reload} /> : (
+        screens.error && !screens.data ? <ErrorState error={screens.error} title="Couldn't load the screens" onRetry={screens.reload} /> : (
           // 17rem: the rail fits the longest screen name without wrapping.
           <div className="grid grid-cols-1 gap-5 lg:grid-cols-[17rem_minmax(0,1fr)]">
             <div className="lg:hidden">

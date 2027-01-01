@@ -1,19 +1,18 @@
 "use client";
-import { useEffect, useMemo, useRef, useState } from 'react';
+import { useEffect, useEffectEvent, useMemo, useRef, useState } from 'react';
 import type { CreatePriceLineOptions } from 'lightweight-charts';
 import {
   createChart, ColorType, IChartApi, ISeriesApi, IPriceLine, LineStyle,
   CandlestickSeries, LineSeries, HistogramSeries, LineSeriesPartialOptions, Time,
 } from 'lightweight-charts';
+import { lineNear } from '../lib/alertDrag';
 import { ema, bollinger, macd, rsi } from '../lib/indicators';
 import { readStorage, useBrowserValue, writeStorage } from '../lib/browser';
-import { formatNumber } from '../lib/format';
-import { cssVar, tint } from '../lib/theme';
+import { barTime, tickTime } from '../lib/chartTime';
+import { formatNumber, priceDigits } from '../lib/format';
+import { cssVar, tint, withAlpha } from '../lib/theme';
 import { CHART_INTERACTION_FREE, DrawingHint, DrawingRail, useChartDrawings } from './ChartDrawings';
 import { Floating } from './ui/Popover';
-
-/** Alert levels keep cents on normal prices and more places on sub-unit ones (small coins). */
-const alertDigits = (price: number) => (price >= 1 ? 2 : 6);
 
 // ---------------------------------------------------------------------------
 // Indicator configuration
@@ -160,8 +159,12 @@ function ParamInput({ label, value, min, max, step, onCommit }: {
         max={max}
         step={step ?? 1}
         onBlur={(e) => commit(e.currentTarget)}
-        onKeyDown={(e) => { if (e.key === 'Enter') e.currentTarget.blur(); }}
-        className="w-20 rounded border border-white/15 bg-black/30 px-2 py-1 text-right text-xs tabular text-fg focus:border-line-strong"
+        onKeyDown={(e) => {
+          if (e.key === 'Enter') e.currentTarget.blur();
+          // Escape closes the panel, and what was half typed goes with it.
+          if (e.key === 'Escape') e.currentTarget.value = String(value);
+        }}
+        className="min-h-11 w-20 rounded border border-white/15 bg-black/30 px-2 py-1 text-right text-body tabular text-fg focus:border-line-strong lg:min-h-0 lg:text-xs"
       />
     </label>
   );
@@ -195,10 +198,20 @@ interface ChartProps {
    * fall into a shared scratch scope.
    */
   symbol?: string;
+  /** The exchange's time zone, for the times on bars shorter than a day. */
+  timeZone?: string | null;
+  /** The chart in one sentence, for people who can't see it. */
+  summary?: string;
   /** Set false to drop the drawing rail + overlay (e.g. a thumbnail widget). */
   drawingTools?: boolean;
   /** When set, a right-click (or long-press) on the price pane offers "Add alert at <price>". */
   onAddAlert?: (price: number) => void;
+  /**
+   * Lets the price lines that carry an `id` be dragged up and down with a mouse
+   * or pen. `level` says where a line pulled to a price may stand, and null
+   * leaves it alone. `onDrop` gets the level it was let go at.
+   */
+  lineDrag?: { level: (id: string, price: number) => string | null; onDrop: (id: string, level: string) => void };
   colors?: {
     backgroundColor?: string;
     textColor?: string;
@@ -208,14 +221,31 @@ interface ChartProps {
     borderDownColor?: string;
     wickUpColor?: string;
     wickDownColor?: string;
-    /** Lines without a price yet (a level still loading) are skipped. A colour
-     *  given as a token name (`--red`) is resolved from globals.css. */
+    /** Lines without a price yet (a level still loading) are skipped. Colours
+     *  given as a token name (`--red`) are resolved from globals.css. */
     priceLines?: (Omit<CreatePriceLineOptions, 'price'> & { price: number | null })[];
   };
 }
 
+const token = (color: string) => (color.startsWith('--') ? cssVar(color as `--${string}`) : color);
+
+/** How far the pointer moves before a press on a line is a drag, so a plain click never moves it. */
+const DRAG_START_PX = 3;
+
+interface LineDrag {
+  id: string;
+  pointerId: number;
+  startY: number;
+  /** From the line to where it was grabbed, so it doesn't jump to the pointer. */
+  offset: number;
+  /** Where Escape puts it back. */
+  from: number;
+  /** Null until it has moved. */
+  level: string | null;
+}
+
 export default function Chart({
-  data, visibleBars, height = 400, fill = false, symbol, drawingTools = true, colors = {}, onAddAlert,
+  data, visibleBars, height = 400, fill = false, symbol, timeZone = null, summary, drawingTools = true, colors = {}, onAddAlert, lineDrag,
 }: ChartProps) {
   const chartContainerRef = useRef<HTMLDivElement>(null);
   const chartWrapRef = useRef<HTMLDivElement>(null);
@@ -223,6 +253,7 @@ export default function Chart({
   const chartRef = useRef<IChartApi | null>(null);
   const seriesRef = useRef<ISeriesApi<'Candlestick'> | null>(null);
   const priceLineRefs = useRef<IPriceLine[]>([]);
+  const lineDragRef = useRef<LineDrag | null>(null);
 
   const [alertAt, setAlertAt] = useState<{ x: number; y: number; price: number } | null>(null);
   const alertAnchorRef = useRef<HTMLSpanElement>(null);
@@ -243,7 +274,7 @@ export default function Chart({
     const price = series.coordinateToPrice(y);
     if (price === null || !(price > 0)) return;
     e.preventDefault();
-    setAlertAt({ x, y, price: Number(price.toFixed(alertDigits(price))) });
+    setAlertAt({ x, y, price: Number(price.toFixed(priceDigits(price))) });
   };
 
   // Saved indicators are read from storage as a browser-only value (defaults
@@ -252,6 +283,7 @@ export default function Chart({
   const [editedConfig, setEditedConfig] = useState<IndicatorConfig | null>(null);
   const config = useMemo(() => editedConfig ?? parseStoredConfig(storedConfig), [editedConfig, storedConfig]);
   const [openPopover, setOpenPopover] = useState<IndicatorKey | null>(null);
+  const settingsRef = useRef<HTMLButtonElement>(null); // the button of the open one
   // Bumped after every chart rebuild so the price-line effect re-applies its
   // lines to the FRESH candlestick series — without this, quant levels
   // (ENTRY/STOP/T1/T2) vanish on any indicator toggle/param edit because the
@@ -268,7 +300,10 @@ export default function Chart({
       if (!target?.closest(`[data-chip-group="${openPopover}"]`)) setOpenPopover(null);
     };
     const onKeyDown = (e: KeyboardEvent) => {
-      if (e.key === 'Escape') setOpenPopover(null);
+      if (e.key !== 'Escape') return;
+      const focus = document.activeElement;
+      if (focus === document.body || focus?.closest(`[data-chip-group="${openPopover}"]`)) settingsRef.current?.focus();
+      setOpenPopover(null);
     };
     document.addEventListener('mousedown', onMouseDown);
     document.addEventListener('keydown', onKeyDown);
@@ -336,7 +371,11 @@ export default function Chart({
       },
       timeScale: {
         borderColor: cssVar('--line'),
+        timeVisible: typeof data[0]?.time === 'number',
+        secondsVisible: false,
+        tickMarkFormatter: (time: Time, type: number) => tickTime(time, type, timeZone),
       },
+      localization: { timeFormatter: (time: Time) => barTime(time, timeZone) },
       rightPriceScale: {
         borderColor: cssVar('--line'),
       },
@@ -348,8 +387,11 @@ export default function Chart({
       ...CHART_INTERACTION_FREE,
     });
 
+    // The library rounds to cents, which would label a small coin's whole axis 0.00.
+    const precision = priceDigits(data.at(-1)?.close ?? 1);
     // Candles live in pane 0 (v5: addSeries(definition, options, paneIndex)).
     const candleSeries = chart.addSeries(CandlestickSeries, {
+      priceFormat: { type: 'price', precision, minMove: 10 ** -precision },
       upColor: upColor ?? up,
       downColor: downColor ?? down,
       borderVisible: false,
@@ -403,7 +445,7 @@ export default function Chart({
 
     if (config.bb.on) {
       const bands = bollinger(closes, config.bb.period, config.bb.mult);
-      const bbColor = 'rgba(164, 172, 168, 0.7)'; // fg-2 @ 70%
+      const bbColor = withAlpha(cssVar('--fg-2'), 0.7);
       addOverlayLine(toLineData(bands.upper), { color: bbColor, lineWidth: 1 });
       addOverlayLine(toLineData(bands.middle), { color: bbColor, lineWidth: 1, lineStyle: LineStyle.Dashed });
       addOverlayLine(toLineData(bands.lower), { color: bbColor, lineWidth: 1 });
@@ -426,7 +468,7 @@ export default function Chart({
         for (const level of [30, 70]) {
           rsiSeries.createPriceLine({
             price: level,
-            color: 'rgba(132, 140, 136, 0.6)',
+            color: withAlpha(fg3, 0.6),
             lineWidth: 1,
             lineStyle: LineStyle.Dashed,
             axisLabelVisible: false,
@@ -453,7 +495,7 @@ export default function Chart({
             histData.push({
               time: data[i].time,
               value: v,
-              color: v >= 0 ? 'rgba(47, 191, 113, 0.55)' : 'rgba(229, 72, 77, 0.55)',
+              color: withAlpha(v >= 0 ? up : down, 0.55),
             });
           }
         });
@@ -504,7 +546,7 @@ export default function Chart({
     // resetting the user's pan/zoom while they typed in the trade form.
     // `config` IS included: a toggle/param change rebuilds the chart, which is
     // the accepted behavior (same as the old SMA button).
-  }, [data, visibleBars, height, backgroundColor, textColor, upColor, downColor, borderUpColor, borderDownColor, wickUpColor, wickDownColor, config]);
+  }, [data, visibleBars, height, timeZone, backgroundColor, textColor, upColor, downColor, borderUpColor, borderDownColor, wickUpColor, wickDownColor, config]);
 
   // ---- Wheel: zoom the chart, never the page ----------------------------
   // Bound to the WRAPPER (not the library's canvas) so it keeps working when
@@ -582,38 +624,163 @@ export default function Chart({
     });
     priceLineRefs.current = (colors.priceLines ?? [])
       .filter((line): line is CreatePriceLineOptions => line?.price != null)
-      .map(line => series.createPriceLine(
-        line.color?.startsWith('--') ? { ...line, color: cssVar(line.color as `--${string}`) } : line,
-      ));
+      .map(line => series.createPriceLine({
+        ...line,
+        ...(line.color && { color: token(line.color) }),
+        ...(line.axisLabelTextColor && { axisLabelTextColor: token(line.axisLabelTextColor) }),
+      }));
+    // New lines can arrive during a drag. The one being dragged stays with the pointer.
+    const drag = lineDragRef.current;
+    if (!drag) return;
+    const held = priceLineRefs.current.find(line => line.options().id === drag.id);
+    if (!held) { lineDragRef.current = null; return; }
+    drag.from = held.options().price;
+    if (drag.level !== null) held.applyOptions({ price: Number(drag.level) });
   }, [colors.priceLines, data, rebuildEpoch]);
+
+  // ---- Dragging a price line (T4.38) --------------------------------------
+  // Mouse and pen only: a finger on the chart scrolls the page. The wrapper
+  // hears a press first, and a drawing under the pointer wins.
+  const canDrag = lineDrag !== undefined;
+  const levelFor = useEffectEvent((id: string, price: number) => lineDrag?.level(id, price) ?? null);
+  const dropLine = useEffectEvent((id: string, level: string) => lineDrag?.onDrop(id, level));
+  const { claims } = draw;
+  useEffect(() => {
+    const wrap = chartWrapRef.current;
+    if (!wrap || !canDrag) return;
+
+    const lineOf = (id: string) => priceLineRefs.current.find(line => line.options().id === id);
+    const paneHeight = () => chartRef.current?.panes()[0].getHeight() ?? 0;
+
+    const lineAt = (e: PointerEvent) => {
+      const chart = chartRef.current, series = seriesRef.current;
+      if (!chart || !series || e.pointerType === 'touch') return null;
+      const lines = priceLineRefs.current.filter(line => line.options().id);
+      if (!lines.length) return null;
+      const box = wrap.getBoundingClientRect();
+      const x = e.clientX - box.left, y = e.clientY - box.top;
+      if (x < 0 || x > chart.timeScale().width() || y < 0 || y > paneHeight() || claims(e)) return null;
+      return lineNear(lines.map(line => ({ line, y: series.priceToCoordinate(line.options().price) as number | null })), y);
+    };
+
+    /** Ends the drag: saved as it stands, or put back. */
+    const finish = (save: boolean) => {
+      const drag = lineDragRef.current;
+      if (!drag) return;
+      lineDragRef.current = null;
+      if (wrap.hasPointerCapture(drag.pointerId)) wrap.releasePointerCapture(drag.pointerId);
+      if (drag.level === null) return;
+      if (save && Number(drag.level) !== drag.from) dropLine(drag.id, drag.level);
+      else lineOf(drag.id)?.applyOptions({ price: drag.from });
+    };
+
+    const onDown = (e: PointerEvent) => {
+      if (e.button !== 0 || e.ctrlKey || lineDragRef.current) return; // Control-click is a right-click on a Mac
+      const near = lineAt(e);
+      const id = near?.line.options().id;
+      if (!near || near.y === null || !id) return;
+      e.preventDefault(); // no mousedown follows, so the chart doesn't pan
+      setOpenPopover(null);
+      wrap.setPointerCapture(e.pointerId);
+      const y = e.clientY - wrap.getBoundingClientRect().top;
+      lineDragRef.current = {
+        id, pointerId: e.pointerId, startY: y, offset: y - near.y, from: near.line.options().price, level: null,
+      };
+    };
+
+    const onMove = (e: PointerEvent) => {
+      const drag = lineDragRef.current;
+      if (!drag) {
+        wrap.toggleAttribute('data-over-line', !e.buttons && lineAt(e) !== null);
+        return;
+      }
+      if (e.pointerId !== drag.pointerId) return;
+      const y = e.clientY - wrap.getBoundingClientRect().top;
+      if (drag.level === null && Math.abs(y - drag.startY) < DRAG_START_PX) return;
+      const price = seriesRef.current?.coordinateToPrice(Math.min(Math.max(y - drag.offset, 0), paneHeight()));
+      const level = price == null ? null : levelFor(drag.id, price);
+      if (level === null) return;
+      drag.level = level;
+      lineOf(drag.id)?.applyOptions({ price: Number(level) });
+    };
+
+    const onUp = (e: PointerEvent) => { if (e.pointerId === lineDragRef.current?.pointerId) finish(true); };
+    const onCancel = (e: PointerEvent) => { if (e.pointerId === lineDragRef.current?.pointerId) finish(false); };
+    const onLeave = () => { if (!lineDragRef.current) wrap.removeAttribute('data-over-line'); };
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key !== 'Escape' || !lineDragRef.current) return;
+      e.preventDefault();
+      e.stopPropagation(); // this Escape is about the line, nothing else
+      finish(false);
+    };
+    // A pen also sends touches, which would scroll the page away under the line.
+    const onTouch = (e: TouchEvent) => {
+      if (!lineDragRef.current) return;
+      e.preventDefault();
+      e.stopPropagation();
+    };
+
+    wrap.addEventListener('pointerdown', onDown, true);
+    wrap.addEventListener('pointermove', onMove);
+    wrap.addEventListener('pointerup', onUp);
+    wrap.addEventListener('pointercancel', onCancel);
+    wrap.addEventListener('pointerleave', onLeave);
+    wrap.addEventListener('touchstart', onTouch, { capture: true, passive: false });
+    window.addEventListener('keydown', onKey, true);
+    return () => {
+      finish(false);
+      wrap.removeAttribute('data-over-line');
+      wrap.removeEventListener('pointerdown', onDown, true);
+      wrap.removeEventListener('pointermove', onMove);
+      wrap.removeEventListener('pointerup', onUp);
+      wrap.removeEventListener('pointercancel', onCancel);
+      wrap.removeEventListener('pointerleave', onLeave);
+      wrap.removeEventListener('touchstart', onTouch, true);
+      window.removeEventListener('keydown', onKey, true);
+    };
+  }, [canDrag, claims]);
 
   return (
     <div className={fill ? 'relative flex w-full flex-1 flex-col' : 'relative w-full'}>
       {/* Indicator toolbar */}
-      <div className="mb-3 flex flex-wrap items-center gap-2">
+      {/* On a phone each chip sits in a 44px button, so a row of them needs no gap of its own.
+          The panels hang from the row there, not the chip, or the last ones would open past the screen. */}
+      <div className="relative mb-1 flex flex-wrap items-center gap-x-2 lg:mb-3 lg:gap-2">
         {CHIP_META.map(({ key, label, color }) => {
           const active = config[key].on;
           return (
-            <div key={key} className="relative flex items-center gap-1" data-chip-group={key}>
+            <div key={key} className="flex items-center gap-1 lg:relative" data-chip-group={key}>
               <button
+                type="button"
+                aria-pressed={active}
                 onClick={() => {
                   setIndicator(key, { on: !active });
                   if (active && openPopover === key) setOpenPopover(null);
                 }}
-                className={`rounded border px-2 py-1 text-xs transition-colors ${
-                  active ? '' : 'border-line bg-ink-0 text-fg-2 hover:text-fg'
-                }`}
-                style={active ? { borderColor: color, backgroundColor: tint(color, 10), color } : undefined}
+                className="flex min-h-11 min-w-11 items-center lg:min-h-0 lg:min-w-0"
               >
-                {label}
+                <span
+                  className={`rounded border px-2 py-1 text-caption transition-colors ${
+                    active ? '' : 'border-line bg-ink-0 text-fg-2 hover:text-fg'
+                  }`}
+                  style={active ? { borderColor: color, backgroundColor: tint(color, 10), color } : undefined}
+                >
+                  {label}
+                </span>
               </button>
               {active && (
                 <button
+                  ref={openPopover === key ? settingsRef : undefined}
+                  type="button"
+                  aria-label={`${label} settings, ${chipSummary(key, config)}`}
+                  aria-expanded={openPopover === key}
                   onClick={() => setOpenPopover(openPopover === key ? null : key)}
-                  className="rounded border border-white/15 bg-black/30 px-1.5 py-1 text-caption tabular text-fg-3 transition-colors hover:text-fg"
+                  className="flex min-h-11 min-w-11 items-center lg:min-h-0 lg:min-w-0"
                   title={`${label} settings`}
                 >
-                  {chipSummary(key, config)}
+                  <span className="rounded border border-white/15 bg-black/30 px-1.5 py-1 text-caption tabular text-fg-3 transition-colors hover:text-fg">
+                    {chipSummary(key, config)}
+                  </span>
                 </button>
               )}
               {openPopover === key && (
@@ -709,10 +876,11 @@ export default function Chart({
           // NOT prevented — a finger drag on mobile still scrolls the page,
           // which is the only way to get past a full-width chart.
           data-lenis-prevent-wheel=""
-          className="relative min-w-0 flex-1"
+          // The chart sets cursors on its own parts, so the resize cursor has to win inside it too.
+          className="relative min-w-0 flex-1 data-[over-line]:cursor-ns-resize data-[over-line]:[&_*]:!cursor-ns-resize"
           onContextMenu={onContextMenu}
         >
-          <div ref={chartContainerRef} className="absolute inset-0" />
+          <div ref={chartContainerRef} role="figure" aria-label={summary ?? 'Price chart'} className="absolute inset-0" />
           {drawingTools && (
             <canvas
               ref={drawCanvasRef}
@@ -741,7 +909,7 @@ export default function Chart({
           <button ref={alertItemRef} type="button" role="menuitem" onBlur={() => setAlertAt(null)}
                   onClick={() => { setAlertAt(null); onAddAlert?.(alertAt.price); }}
                   className="flex min-h-11 w-full items-center rounded-md px-3 text-left text-body-sm text-fg outline-none hover:bg-white/[0.08] focus:bg-white/[0.08]">
-            Add alert at <span className="ml-1 tabular">{formatNumber(alertAt.price, alertDigits(alertAt.price))}</span>
+            Add alert at <span className="ml-1 tabular">{formatNumber(alertAt.price, priceDigits(alertAt.price))}</span>
           </button>
         )}
       </Floating>

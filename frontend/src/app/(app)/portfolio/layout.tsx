@@ -11,7 +11,7 @@ export default function PortfolioLayout({ children }: { children: ReactNode }) {
   return (
     <div className="flex flex-col gap-6">
       {/* The selected book lives in ?p, read with useSearchParams: hence the Suspense boundaries. */}
-      <PageHeader level={1} title="Portfolio" className="mb-2" actions={<Suspense><PortfolioSwitcher /></Suspense>} />
+      <PageHeader level={1} title="Portfolio" actions={<Suspense fallback={<div className="h-11" />}><PortfolioSwitcher /></Suspense>} />
       <Suspense><PortfolioPulse /></Suspense>
       <Suspense><PortfolioTabs /></Suspense>
       <Suspense><PaperOnlyGuard>{children}</PaperOnlyGuard></Suspense>

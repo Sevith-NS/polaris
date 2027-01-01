@@ -12,16 +12,17 @@ import { SyncBadge } from '@/components/ui/SyncBadge';
 import { useToast } from '@/components/ui/Toast';
 import { usePortfolio } from '@/context/PortfolioContext';
 import { ApiError, apiDelete, apiPost, errorMessage } from '@/lib/api';
-import { announceBrokersChanged, brokerLogo, callbackUrl, onBrokersChanged, startBrokerConnect } from '@/lib/brokers';
+import { announceBrokersChanged, brokerLogo, callbackUrl, onBrokersChanged, refusal, startBrokerConnect } from '@/lib/brokers';
+import { formatDateTime } from '@/lib/format';
 import { useApi } from '@/lib/useApi';
 import type { BrokerConnection, BrokerKeep, BrokerName, BrokersResponse } from '@/types/api';
 
 type Available = BrokersResponse['available'][number];
 
 const SCOPE_COPY: Record<string, string> = {
-  'profile:read': 'Your client ID and name',
-  'holdings:read': 'Your holdings, with quantity, average price and last price',
-  'positions:read': 'Today’s positions, with quantity and average price',
+  'profile:read': 'your client ID and name',
+  'holdings:read': 'your holdings, with quantity, average price and last price',
+  'positions:read': 'today’s positions, with quantity and average price',
 };
 
 const KEEP_OPTIONS: { value: BrokerKeep; label: (a: Available) => string }[] = [
@@ -32,9 +33,6 @@ const KEEP_OPTIONS: { value: BrokerKeep; label: (a: Available) => string }[] = [
   { value: '90d', label: () => '90 days' },
   { value: 'custom', label: () => 'Custom date…' },
 ];
-
-const when = new Intl.DateTimeFormat(undefined, { dateStyle: 'medium', timeStyle: 'short' });
-const day = new Intl.DateTimeFormat(undefined, { dateStyle: 'medium' });
 
 /** YYYY-MM-DD, local, `days` from today: the bounds of the custom date picker. */
 function isoDay(days: number): string {
@@ -50,10 +48,12 @@ function BrokerLogo({ broker, size = 32 }: { broker: BrokerName; size?: number }
 function ReadOnlyNote() {
   return (
     <p className="max-w-prose text-body-sm text-fg-2">
-      Polaris only reads from your broker, live, and stores nothing about it. Each connection, with your broker app&apos;s
-      keys, is an encrypted cookie in this browser, kept for as long as you choose. It can&apos;t place orders, move money
-      or change anything in your account. Broker logins open in a new tab. Brokers end sessions daily (Zerodha at 6:00
-      IST), so you&apos;ll reconnect once a day, in one click.
+      Polaris only reads from your broker, live, and stores nothing about it. It never places orders, moves money, or
+      changes anything in your account. Your broker&apos;s login may also allow trading, and Polaris never uses that. Each
+      connection, with your broker app&apos;s keys, is an encrypted cookie in this browser, kept for as long as you choose.
+      Broker logins open in a new tab. Indian brokers end every session daily, so
+      you connect again each day. Zerodha, Upstox, Angel One, Dhan and FYERS open their own login page for it. Groww and
+      INDmoney need a new access token pasted. A Binance key works for up to 30 days.
     </p>
   );
 }
@@ -107,13 +107,13 @@ function ConnectForm({ broker, maxKeepDays, onClose, onLinked, onStarted }: {
   const [values, setValues] = useState<Record<string, string>>({});
   const [keep, setKeep] = useState<BrokerKeep>(oauth ? '30d' : 'token');
   const [until, setUntil] = useState('');
-  const [error, setError] = useState<string | null>(null);
+  const [error, setError] = useState<{ message: string; field: string | null } | null>(null);
   const [busy, setBusy] = useState(false);
   const complete = broker.fields.every((f) => (values[f.name] ?? '').trim()) && (keep !== 'custom' || until);
 
   const submit = async (e: FormEvent) => {
     e.preventDefault();
-    if (!complete) { setError('Fill in every field.'); return; }
+    if (!complete) { setError({ message: 'Fill in every field.', field: null }); return; }
     setBusy(true);
     setError(null);
     const keys = Object.fromEntries(broker.fields.map((f) => [f.name, values[f.name].trim()]));
@@ -131,7 +131,9 @@ function ConnectForm({ broker, maxKeepDays, onClose, onLinked, onStarted }: {
       }
       onClose();
     } catch (err) {
-      setError(errorMessage(err));
+      const { message, field } = refusal(err, broker.fields);
+      setError({ message, field });
+      if (field) document.getElementById(`cred-${field}`)?.focus(); // otherwise focus stays on the button
     } finally {
       setBusy(false);
     }
@@ -153,10 +155,11 @@ function ConnectForm({ broker, maxKeepDays, onClose, onLinked, onStarted }: {
         <Field key={f.name} id={`cred-${f.name}`} label={f.label}>
           <input id={`cred-${f.name}`} type={f.secret ? 'password' : 'text'} autoComplete="off" spellCheck={false}
                  value={values[f.name] ?? ''} className={inputClass}
+                 aria-invalid={error?.field === f.name || undefined} aria-describedby={error?.field === f.name ? 'cred-error' : undefined}
                  onChange={(e) => { setValues((v) => ({ ...v, [f.name]: e.target.value })); setError(null); }} />
         </Field>
       ))}
-      <Field id="cred-keep" label="Keep this connection" error={error}
+      <Field id="cred-keep" label="Keep this connection"
              hint={oauth ? `Your ${broker.label} session still ends every day. Until then, reconnecting reuses these keys.`
                : undefined}>
         <Select id="cred-keep" value={keep} options={KEEP_OPTIONS.map((o) => ({ value: o.value, label: o.label(broker) }))}
@@ -165,6 +168,7 @@ function ConnectForm({ broker, maxKeepDays, onClose, onLinked, onStarted }: {
       {keep === 'custom' && (
         <Field id="cred-until" label="Keep until">
           <input id="cred-until" type="date" min={isoDay(1)} max={isoDay(maxKeepDays - 1)} value={until}
+                 aria-invalid={error?.field === 'until' || undefined} aria-describedby={error?.field === 'until' ? 'cred-error' : undefined}
                  className={inputClass} onChange={(e) => { setUntil(e.target.value); setError(null); }} />
         </Field>
       )}
@@ -172,6 +176,7 @@ function ConnectForm({ broker, maxKeepDays, onClose, onLinked, onStarted }: {
         Kept only in this browser, encrypted, and forgotten when the time you picked runs out or you disconnect.
         Polaris checks {oauth ? 'them' : 'it'} with {broker.label} and never stores {oauth ? 'them' : 'it'} anywhere else.
       </p>
+      {error && <p id="cred-error" role="alert" className="text-body-sm text-down">{error.message}</p>}
       <div className="flex justify-end gap-2">
         <Button type="button" variant="ghost" onClick={onClose}>Cancel</Button>
         <Button type="submit" loading={busy} disabled={!complete}>
@@ -194,7 +199,7 @@ function Connection({ c, onChanged, onReconnect }: {
   const needsReconnect = c.status === 'needs_reconnect';
   const label = c.broker_user_name ? `${c.broker_user_name} (${c.broker_user_id})` : c.broker_user_id;
   const kept = c.session_only ? 'Kept until you close this browser'
-    : `Keys kept until ${day.format(new Date(c.kept_until))}`;
+    : `Keys kept until ${formatDateTime(c.kept_until)}`;
 
   const remove = async (e: FormEvent) => {
     e.preventDefault();
@@ -220,11 +225,12 @@ function Connection({ c, onChanged, onReconnect }: {
         <BrokerLogo broker={c.broker} size={36} />
         <div className="flex min-w-0 flex-col gap-2">
           <p className="text-body font-medium">{c.label} <span className="text-fg-2">· {label}</span></p>
-          <SyncBadge broker={c.label} status={c.status} lastSyncedAt={null} className="self-start" />
+          {/* The line above names the broker. */}
+          <SyncBadge status={needsReconnect ? 'needs_reconnect' : 'connected'} lastSyncedAt={null} className="self-start" />
           <ul className="flex flex-col gap-0.5 text-caption text-fg-3">
-            {!needsReconnect && <li>{c.label} session ends {when.format(new Date(c.token_expires_at))}</li>}
+            {!needsReconnect && <li>Session ends {formatDateTime(c.token_expires_at)}</li>}
             <li>{kept}</li>
-            {c.scopes.map((s) => <li key={s}>Reads: {SCOPE_COPY[s] ?? s}</li>)}
+            {c.scopes.map((s) => <li key={s}>Reads {SCOPE_COPY[s] ?? s}</li>)}
           </ul>
         </div>
       </div>
@@ -268,7 +274,7 @@ export function Brokers() {
 
   const changed = () => { reload(); void refresh(); };
 
-  /** OAuth reconnects reuse the saved app keys: one click. Pasted tokens need a new one. */
+  /** OAuth reconnects open the broker's login page with the saved app keys. Pasted tokens need a new one. */
   const reconnect = async (c: BrokerConnection, a: Available) => {
     if (a.auth === 'keys') { setConnecting(a); return; }
     setStarting(a.broker);
@@ -285,7 +291,7 @@ export function Brokers() {
     }
   };
 
-  if (loading && !data) return <LoadingBlock lines={3} label="Loading broker connections" />;
+  if (loading && !data) return <LoadingBlock lines={32} label="Loading broker connections" />;
   if (error && !data) return <ErrorState error={error} title="Couldn't load your brokers" onRetry={reload} />;
   if (!data) return null;
 

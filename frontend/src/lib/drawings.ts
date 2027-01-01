@@ -10,6 +10,7 @@
  * pixel projection is supplied per frame by a `Projector`.
  */
 import type { Time } from 'lightweight-charts';
+import { priceDigits } from './format';
 import { cssVar } from './theme';
 import { readStorage, removeStorage, writeStorage } from './browser';
 
@@ -131,7 +132,7 @@ export function fmtPrice(v: number): string {
   const abs = Math.abs(v);
   if (abs >= 1000) return v.toFixed(0);
   if (abs >= 1) return v.toFixed(2);
-  return v.toFixed(4);
+  return v.toFixed(priceDigits(v));
 }
 
 let idSeq = 0;
@@ -275,6 +276,22 @@ export function loadDrawings(key: string): Drawing[] {
 export function saveDrawings(key: string, list: Drawing[]): void {
   if (list.length === 0) removeStorage(key);
   else writeStorage(key, JSON.stringify(list));
+}
+
+/** The chart on screen for each key, so an undo reaches it whichever timeframe it now shows. */
+const openCharts = new Map<string, (old: Drawing[]) => void>();
+
+/** Hand restored drawings for `key` to `put` until the returned function is called. */
+export function whileOpen(key: string, put: (old: Drawing[]) => void): () => void {
+  openCharts.set(key, put);
+  return () => { if (openCharts.get(key) === put) openCharts.delete(key); };
+}
+
+/** Undo a clear. Anything drawn since then stays. */
+export function restoreDrawings(key: string, old: Drawing[]): void {
+  const put = openCharts.get(key);
+  if (put) put(old);
+  else saveDrawings(key, [...old, ...loadDrawings(key)]);
 }
 
 // ---------------------------------------------------------------------------

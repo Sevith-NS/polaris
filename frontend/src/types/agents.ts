@@ -5,6 +5,8 @@
 // advises: no event carries a buy/sell call, conviction, target or size of its
 // own. Model output is clamped and trimmed server-side before it gets here.
 
+import type { NarrativeSources } from './intel';
+
 export type DeskStage = 'gather' | 'analysts' | 'debate' | 'summary';
 
 export type DebateSide = 'BULL' | 'BEAR';
@@ -26,16 +28,18 @@ export interface QuantLevels {
 export interface ExistingPosition {
   shares: number;
   average_price: number;
-  market_value: number;
+  market_value: number | null;
   pct_of_equity: number | null;
   unrealized_pct: number | null;
 }
 
+/** Money is in `account_currency`. Totals are null when a holding has no live price or rate. */
 export interface DeskBook {
   has_book: boolean;
-  total_equity: number;
+  account_currency: string | null;
+  total_equity: number | null;
   cash: number;
-  invested_value: number;
+  invested_value: number | null;
   position_count: number;
   existing_position: ExistingPosition | null;
   risk: Record<string, number | null> | null;
@@ -58,6 +62,9 @@ export interface ContextEvent {
   rounds: number;
   /** Epoch seconds when the desk read the data this run explains. */
   as_of: number;
+  /** True when this replays a run made earlier (`made_at`, epoch seconds), with today's price and plan. */
+  saved_run?: boolean;
+  made_at?: number | null;
   /** Five pillars, −1…+1, null when a source is down. Readings, never a call. */
   readings: { pillars: Record<string, number | null> };
   quant: {
@@ -69,6 +76,9 @@ export interface ContextEvent {
   news: Record<string, unknown> | null;
   fundamentals: Record<string, unknown> | null;
   portfolio: DeskBook;
+  /** The headlines the AI was given. Absent on runs saved before 2026-12-24. */
+  sources?: NarrativeSources;
+  /** Which data sources answered. */
   engines: Record<string, boolean>;
 }
 
@@ -83,6 +93,8 @@ export interface AnalystEvent {
   key_points: string[];
   /** Observable things that would change the reading. */
   flags: string[];
+  /** Why part of the text is missing. */
+  note?: string;
   error?: string;
 }
 
@@ -95,6 +107,7 @@ export interface DebateEvent {
   evidence: string | null;
   rebuts: string | null;
   concedes: string | null;
+  note?: string;
   error?: string;
 }
 
@@ -107,13 +120,19 @@ export interface SummaryEvent {
   disagreement: string | null;
   what_to_watch: string[];
   plan_explained: string | null;
+  note?: string;
   error?: string;
 }
 
-/** What the user's own risk-per-trade rule implies. Arithmetic, no model. */
+/**
+ * What the user's own risk-per-trade rule implies. Arithmetic, no model.
+ * Entry and stop are in the stock's `currency`, all other money in `account_currency`.
+ */
 export interface RulesEvent {
   type: 'rules';
   label: string;
+  account_currency: string | null;
+  currency: string | null;
   risk_pct: number | null;
   side: 'long' | 'short' | null;
   entry: number | null;

@@ -2,14 +2,13 @@
 
 import clsx from 'clsx';
 import { useRouter } from 'next/navigation';
-import { useEffect, useId, useRef, useState } from 'react';
+import { useEffect, useEffectEvent, useId, useRef, useState } from 'react';
 import { useToast } from '@/components/ui/Toast';
 import { errorMessage } from '@/lib/api';
 import { readStorage, writeStorage } from '@/lib/browser';
-import { useApi } from '@/lib/useApi';
+import { isPageName, matchPages, type Page } from '@/lib/pages';
 import { toOption, useSymbolSearch, type SymbolOption } from '@/lib/useSymbolSearch';
-import { addToWatchlist } from '@/lib/watchlist';
-import type { Watchlist } from '@/types/api';
+import { addToWatchlist, useWatchlists } from '@/lib/watchlist';
 import { Search, X } from '@/components/ui/icons';
 
 // Recent searches are the signed-in user's own: lib/browser namespaces the
@@ -30,11 +29,14 @@ export function rememberSymbol(symbol: string) {
   writeStorage(RECENT_KEY, JSON.stringify(next));
 }
 
+type Option = { id: string; symbol: SymbolOption; page?: undefined } | { id: string; page: Page; symbol?: undefined };
+
 /**
- * Search, the way into every symbol. A combobox inside a native modal dialog:
- * arrow keys move, Enter opens, Shift+Enter adds to the watchlist, Escape
- * closes and returns focus. Each row also has a "+ Watchlist" button for
- * pointer and touch (kept out of the tab order: the combobox owns focus).
+ * Search, the way into every symbol and page. A combobox inside a native modal
+ * dialog: arrow keys move, Enter opens, Shift+Enter adds a symbol to the
+ * watchlist, Escape closes and returns focus. Each symbol also has a
+ * "+ Watchlist" button for pointer and touch (kept out of the tab order: the
+ * combobox owns focus).
  */
 export function CommandPalette({ open, onClose }: { open: boolean; onClose: () => void }) {
   const router = useRouter();
@@ -44,10 +46,13 @@ export function CommandPalette({ open, onClose }: { open: boolean; onClose: () =
   const hintId = useId();
   const toast = useToast();
   const [query, setQuery] = useState('');
-  const [active, setActive] = useState(0);
+  const [chosen, setChosen] = useState<string | null>(null); // the option the arrow keys or the pointer are on
   const [adding, setAdding] = useState<string | null>(null);
+  const [addError, setAddError] = useState('');
+  const [added, setAdded] = useState('');
+  const held = useRef<'open' | 'add' | null>(null);
   const { results, status, error } = useSymbolSearch(query);
-  const lists = useApi<{ watchlists: Watchlist[] }>(open ? '/api/watchlists' : null);
+  const lists = useWatchlists(open);
   const watchlist = lists.data?.watchlists[0];
 
   useEffect(() => {
@@ -62,55 +67,100 @@ export function CommandPalette({ open, onClose }: { open: boolean; onClose: () =
 
   // Read on render while open: recents are a small, local convenience.
   const recent = open ? readRecent() : [];
-  const options: SymbolOption[] = query.trim() ? results.map(toOption) : recent.map((s) => ({ symbol: s }));
-  const current = Math.min(active, Math.max(options.length - 1, 0));
+  const typed = query.trim();
+  const symbols: Option[] = (typed ? results.map(toOption) : recent.map((s): SymbolOption => ({ symbol: s }))).map((symbol) => ({ id: `s:${symbol.symbol}`, symbol }));
+  const pages: Option[] = matchPages(query).map((page) => ({ id: page.href, page }));
+  // Symbols come first, except when a page's whole name was typed.
+  const named = isPageName(query);
+  const groups = [{ label: typed ? 'Symbols' : 'Recent', items: symbols }, { label: 'Go to', items: pages }].filter((g) => g.items.length);
+  if (named) groups.reverse();
+  const options = groups.flatMap((g) => g.items);
+  const picked = options.findIndex((o) => o.id === chosen);
+  // Pages are found at once and symbols a moment later, so nothing is picked until it's clear what comes first.
+  const waiting = Boolean(typed) && status === 'loading' && !named && picked < 0;
+  const current = waiting ? -1 : Math.max(picked, 0);
+  const ticker = /\s/.test(typed) ? '' : typed.toUpperCase(); // no symbol has a space in it
   const inWatchlist = (symbol: string) => Boolean(watchlist?.symbols.includes(symbol));
 
   const addToList = async (symbol: string) => {
     if (inWatchlist(symbol) || adding) return;
     setAdding(symbol);
+    setAddError('');
     try {
       await addToWatchlist(symbol, watchlist?.id);
-      toast.show({ message: `Added ${symbol} to your watchlist` });
+      const message = `Added ${symbol} to your watchlist`;
+      setAdded(message);
+      toast.show({ message });
     } catch (err) {
-      toast.show({ message: errorMessage(err), tone: 'error' });
+      const message = `Couldn't add ${symbol} to your watchlist. ${errorMessage(err)}`;
+      // A toast is behind the blur while search is open.
+      if (dialogRef.current?.open) setAddError(message);
+      else toast.show({ message, tone: 'error' });
     } finally {
       setAdding(null);
     }
   };
 
-  const go = (symbol: string) => {
-    rememberSymbol(symbol);
+  const go = (href: string) => {
     onClose();
     setQuery('');
-    router.push(`/s/${encodeURIComponent(symbol)}`);
+    setChosen(null);
+    router.push(href);
+  };
+  const goToSymbol = (symbol: string) => {
+    rememberSymbol(symbol);
+    go(`/s/${encodeURIComponent(symbol)}`);
+  };
+
+  const act = (add: boolean) => {
+    const option = options[Math.max(current, 0)];
+    if (option?.page) {
+      if (!add) go(option.page.href);
+      return;
+    }
+    const symbol = option?.symbol.symbol ?? ticker;
+    if (!symbol) return;
+    if (add) void addToList(symbol);
+    else goToSymbol(symbol);
+  };
+
+  // An Enter pressed while waiting counts once the symbols are in. If they never come, it doesn't open a page instead.
+  const settle = useEffectEvent(() => {
+    const press = held.current;
+    held.current = null;
+    if (press && open && (status === 'idle' || !options.length)) act(press === 'add');
+  });
+  useEffect(() => { if (!waiting) settle(); }, [waiting]);
+
+  const move = (to: number) => {
+    const next = Math.min(Math.max(to, 0), options.length - 1);
+    setChosen(options[next]?.id ?? null);
+    document.getElementById(`${listId}-${next}`)?.scrollIntoView({ block: 'nearest' });
   };
 
   const onKeyDown = (e: React.KeyboardEvent) => {
-    if (e.key === 'ArrowDown') { e.preventDefault(); setActive(Math.min(current + 1, options.length - 1)); }
-    if (e.key === 'ArrowUp') { e.preventDefault(); setActive(Math.max(current - 1, 0)); }
+    if (e.key === 'ArrowDown') { e.preventDefault(); move(current + 1); }
+    if (e.key === 'ArrowUp') { e.preventDefault(); move(current - 1); }
     if (e.key === 'Enter') {
       e.preventDefault();
-      const pick = options[current]?.symbol ?? query.trim().toUpperCase();
-      if (!pick) return;
-      if (e.shiftKey) void addToList(pick);
-      else go(pick);
+      if (waiting) held.current = e.shiftKey ? 'add' : 'open';
+      else act(e.shiftKey);
     }
   };
 
   return (
     <dialog
       ref={dialogRef}
-      onClose={onClose}
+      onClose={() => { setAddError(''); onClose(); }}
       onClick={(e) => { if (e.target === dialogRef.current) onClose(); }}
-      aria-label="Search symbols"
+      aria-label="Search symbols and pages"
       // sm:bottom-auto: a modal dialog is pinned top and bottom by default, so
       // without it the box stretches to max-height instead of fitting results.
-      className="glass-2 m-0 h-[100dvh] max-h-none w-full max-w-none overflow-hidden p-0 text-fg backdrop:bg-black/60 backdrop:backdrop-blur-sm sm:bottom-auto sm:mx-auto sm:mt-[12vh] sm:h-auto sm:max-h-[70vh] sm:w-[min(40rem,calc(100vw-2rem))] sm:rounded-2xl"
+      className="glass-2 m-0 h-[100dvh] max-h-none w-full max-w-none flex-col overflow-hidden p-0 text-fg backdrop:bg-black/60 backdrop:backdrop-blur-sm open:flex sm:bottom-auto sm:mx-auto sm:mt-[12vh] sm:h-auto sm:max-h-[70vh] sm:w-[min(40rem,calc(100vw-2rem))] sm:rounded-2xl"
     >
       {/* Focus shows on the row's bottom edge, inside the dialog; the field's
           own ring would be drawn outside it and over the dialog border. */}
-      <div className="flex items-center gap-2 border-b border-white/10 px-4 focus-within:border-fg">
+      <div className="flex shrink-0 items-center gap-2 border-b border-white/10 px-4 focus-within:border-fg">
         <Search className="shrink-0 text-fg-3" />
         <input
           ref={inputRef}
@@ -121,9 +171,9 @@ export function CommandPalette({ open, onClose }: { open: boolean; onClose: () =
           aria-autocomplete="list"
           aria-describedby={hintId}
           value={query}
-          onChange={(e) => { setQuery(e.target.value); setActive(0); }}
+          onChange={(e) => { setQuery(e.target.value); setChosen(null); setAddError(''); setAdded(''); held.current = null; }}
           onKeyDown={onKeyDown}
-          placeholder="Search stocks, ETFs, crypto, FX"
+          placeholder="Search symbols and pages"
           maxLength={64}
           autoComplete="off"
           spellCheck={false}
@@ -135,55 +185,87 @@ export function CommandPalette({ open, onClose }: { open: boolean; onClose: () =
         </button>
       </div>
 
-      <div className="max-h-[calc(100dvh-3.5rem)] overflow-y-auto sm:max-h-[calc(70vh-3.5rem)]">
-        {!query.trim() && (
-          <p className="px-4 pb-1 pt-3 text-caption text-fg-3">
-            {recent.length ? 'Recent' : 'Type a name or ticker, such as Reliance, AAPL or BTC-USD.'}
+      {addError && <p role="alert" className="shrink-0 border-b border-white/10 px-4 py-3 text-body-sm text-down">{addError}</p>}
+
+      {/* The toast that says so is behind this dialog, where a screen reader doesn't read it. */}
+      <p role="status" className="sr-only">{added}</p>
+
+      <div className="min-h-0 flex-1 overflow-y-auto">
+        {!typed && !recent.length && (
+          <p className="px-4 pb-1 pt-3 text-caption text-fg-3">Type a name or ticker, such as Reliance, AAPL or BTC-USD.</p>
+        )}
+        {typed && status === 'error' && <p role="alert" className="px-4 py-3 text-body-sm text-down">{error}</p>}
+        {typed && status === 'loading' && !results.length && <p role="status" className="px-4 py-3 text-body-sm text-fg-3">Searching</p>}
+        {typed && status === 'idle' && !options.length && (
+          <p role="status" className="px-4 py-3 text-body-sm text-fg-2">
+            {ticker
+              ? <>No matches. Press Enter to open <span className="ticker">{ticker}</span> directly.</>
+              : 'No matches. Try a shorter name, a ticker or the name of a page.'}
           </p>
         )}
-        {query.trim() && status === 'error' && <p role="alert" className="px-4 py-3 text-body-sm text-down">{error}</p>}
-        {query.trim() && status === 'loading' && !results.length && <p role="status" className="px-4 py-3 text-body-sm text-fg-3">Searching</p>}
-        {query.trim() && status === 'idle' && !results.length && (
-          <p className="px-4 py-3 text-body-sm text-fg-2">
-            No matches. Press Enter to open <span className="ticker">{query.trim().toUpperCase()}</span> directly.
-          </p>
-        )}
-        <ul id={listId} role="listbox" aria-label="Results" className="py-1">
-          {options.map((o, i) => {
-            const listed = inWatchlist(o.symbol);
-            return (
-              <li key={o.symbol} id={`${listId}-${i}`} role="option" aria-selected={i === current}
-                  onMouseEnter={() => setActive(i)}
-                  onMouseDown={(e) => { e.preventDefault(); go(o.symbol); }}
-                  className={clsx('flex min-h-12 cursor-pointer items-center justify-between gap-3 px-4 py-2',
-                    i === current ? 'bg-white/[0.06]' : '')}>
-                {/* Phones: type and exchange drop to a second line so the name keeps its width. */}
-                <span className="flex min-w-0 flex-1 flex-col gap-0.5 sm:flex-row sm:items-center sm:justify-between sm:gap-4">
-                  <span className="flex min-w-0 items-baseline gap-3">
-                    <span className="ticker shrink-0 text-body-sm">{o.symbol}</span>
-                    {o.name && <span className="truncate text-body-sm text-fg-2">{o.name}</span>}
-                  </span>
-                  {o.meta && <span className="truncate text-caption text-fg-3 sm:shrink-0">{o.meta}</span>}
-                </span>
-                {listed ? (
-                  <span className="shrink-0 text-caption text-fg-3">In watchlist</span>
-                ) : (
-                  <button type="button" tabIndex={-1} aria-label={`Add ${o.symbol} to watchlist`}
-                          // Own mousedown so the row's "open" doesn't fire as well.
-                          onMouseDown={(e) => { e.preventDefault(); e.stopPropagation(); void addToList(o.symbol); }}
-                          className="min-h-11 shrink-0 rounded-sm border border-white/15 px-2.5 text-caption text-fg-2 hover:border-white/30 hover:text-fg">
-                    {adding === o.symbol ? 'Adding' : '+ Watchlist'}
-                  </button>
-                )}
-              </li>
-            );
-          })}
-        </ul>
-        {/* Hidden on phones (no Shift key); still read out through aria-describedby. */}
-        <p id={hintId} className="hidden border-t border-white/10 px-4 py-2 text-caption text-fg-3 sm:block">
-          Enter opens a symbol. Shift+Enter adds it to your watchlist.
-        </p>
+        <div id={listId} role="listbox" aria-label="Results" className="py-1">
+          {groups.map(({ label, items }) => (
+            <div key={label} role="group" aria-label={label}>
+              <p aria-hidden="true" className="px-4 pb-1 pt-3 text-caption text-fg-3">{label}</p>
+              {items.map((o) => {
+                const i = options.indexOf(o);
+                return (
+                  // Scrolled to with the arrow keys, a row leaves room for its group's label.
+                  <div key={o.id} id={`${listId}-${i}`} role="option" aria-selected={i === current}
+                       // Not mouseenter, which also fires when the list scrolls under a still pointer.
+                       onMouseMove={() => { if (o.id !== chosen) setChosen(o.id); }}
+                       onMouseDown={(e) => { e.preventDefault(); if (o.page) go(o.page.href); else goToSymbol(o.symbol.symbol); }}
+                       className={clsx('flex min-h-12 scroll-mt-9 cursor-pointer items-center justify-between gap-3 px-4 py-2',
+                         i === current ? 'bg-white/[0.06]' : '')}>
+                    {o.page ? <PageRow page={o.page} /> : (
+                      <SymbolRow option={o.symbol} listed={inWatchlist(o.symbol.symbol)} adding={adding === o.symbol.symbol}
+                                 onAdd={() => void addToList(o.symbol.symbol)} />
+                    )}
+                  </div>
+                );
+              })}
+            </div>
+          ))}
+        </div>
       </div>
+      {/* Hidden on phones (no Shift key); still read out through aria-describedby. */}
+      <p id={hintId} className="hidden shrink-0 border-t border-white/10 px-4 py-2 text-caption text-fg-3 sm:block">
+        Enter opens a symbol or page. Shift+Enter adds a symbol to your watchlist.
+      </p>
     </dialog>
+  );
+}
+
+function PageRow({ page }: { page: Page }) {
+  return (
+    <>
+      <span className="text-body-sm">{page.label}</span>
+      {page.section && <span className="text-caption text-fg-3">{page.section}</span>}
+    </>
+  );
+}
+
+function SymbolRow({ option: o, listed, adding, onAdd }: { option: SymbolOption; listed: boolean; adding: boolean; onAdd: () => void }) {
+  return (
+    <>
+      {/* Phones: type and exchange drop to a second line so the name keeps its width. */}
+      <span className="flex min-w-0 flex-1 flex-col gap-0.5 sm:flex-row sm:items-center sm:justify-between sm:gap-4">
+        <span className="flex min-w-0 items-baseline gap-3">
+          <span className="ticker shrink-0 text-body-sm">{o.symbol}</span>
+          {o.name && <span className="truncate text-body-sm text-fg-2">{o.name}</span>}
+        </span>
+        {o.meta && <span className="truncate text-caption text-fg-3 sm:shrink-0">{o.meta}</span>}
+      </span>
+      {listed ? (
+        <span className="shrink-0 text-caption text-fg-3">In watchlist</span>
+      ) : (
+        <button type="button" tabIndex={-1} aria-label={`Add ${o.symbol} to watchlist`}
+                // Own mousedown so the row's "open" doesn't fire as well.
+                onMouseDown={(e) => { e.preventDefault(); e.stopPropagation(); onAdd(); }}
+                className="min-h-11 shrink-0 rounded-sm border border-white/15 px-2.5 text-caption text-fg-2 hover:border-white/30 hover:text-fg">
+          {adding ? 'Adding' : '+ Watchlist'}
+        </button>
+      )}
+    </>
   );
 }

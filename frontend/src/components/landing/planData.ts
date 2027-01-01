@@ -1,13 +1,13 @@
 /**
  * The landing page's example plan. `price` only places the lines on the
- * illustrative chart and is never shown; the page shows each level's rule.
- * R is the risk per share, entry minus stop.
+ * illustrative chart and is never shown. The page shows how the API works each
+ * level out for a buy (quant_models._solve_levels). ATR is the typical daily range.
  */
 export const LEVELS = [
-  { key: 't2', label: 'Target 2', price: 3023.8, rule: 'Entry + 3 × risk', note: '3R' },
-  { key: 't1', label: 'Target 1', price: 2963.0, rule: 'Entry + 1.5 × risk', note: '1.5R' },
-  { key: 'entry', label: 'Entry', price: 2902.0, rule: 'Your limit price', note: 'limit' },
-  { key: 'stop', label: 'Stop', price: 2861.4, rule: 'Entry − 1.5 × ATR', note: 'ATR' },
+  { key: 't2', label: 'Target 2', price: 3023.8, rule: 'Target 1, extended', note: 'by trend' },
+  { key: 't1', label: 'Target 1', price: 2963.0, rule: 'A multiple of daily range', note: 'ATR' },
+  { key: 'entry', label: 'Entry', price: 2902.0, rule: 'Near the last price', note: 'limit' },
+  { key: 'stop', label: 'Stop', price: 2861.4, rule: 'Below the recent low', note: 'ATR' },
 ] as const;
 
 export const LAST_PRICE = 2914.5;

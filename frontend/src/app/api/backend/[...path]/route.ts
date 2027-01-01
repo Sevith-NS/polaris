@@ -13,10 +13,14 @@
  */
 import { auth } from '@clerk/nextjs/server';
 import { NextResponse, type NextRequest } from 'next/server';
+import { goodPass, PASS_COOKIE, PASS_HEADER } from '@/lib/owner';
 
 const API_URL = (process.env.FLINT_API_URL ?? 'http://127.0.0.1:5000').replace(/\/+$/, '');
 const MAX_BODY_BYTES = 1024 * 1024;
 const SEGMENT = /^[A-Za-z0-9._\-=&^]+$/;
+const LIMIT_MS = 45_000;
+// Slow on purpose: streams, and reports worked out while the visitor waits. The host ends these at 300 s.
+const SLOW = /^\/api\/(ai-chat|agents|backtest|deep-analysis|portfolio-analytics|holdings-intel)(\/|$)/;
 
 // Response headers worth passing back; everything else stays server-side.
 const PASS_HEADERS = [
@@ -25,8 +29,8 @@ const PASS_HEADERS = [
 
 type Ctx = { params: Promise<{ path: string[] }> };
 
-function fail(status: number, error: string, code: string) {
-  return NextResponse.json({ error, code }, { status, headers: { 'cache-control': 'no-store' } });
+function fail(status: number, error: string, code: string, ref?: string) {
+  return NextResponse.json({ error, code, ref }, { status, headers: { 'cache-control': 'no-store' } });
 }
 
 function sameOrigin(req: NextRequest): boolean {
@@ -71,14 +75,22 @@ async function forward(req: NextRequest, { params }: Ctx) {
         accept: req.headers.get('accept') ?? 'application/json',
         ...(body ? { 'content-type': req.headers.get('content-type') ?? 'application/json' } : {}),
         ...brokerSessions(req),
+        ...ownerPass(req, path[1]),
       },
       body,
       cache: 'no-store',
       redirect: 'manual',
-      signal: req.signal,
+      signal: SLOW.test(target.pathname) ? req.signal : AbortSignal.any([req.signal, AbortSignal.timeout(LIMIT_MS)]),
     });
-  } catch {
-    return fail(503, 'Polaris is unavailable right now. Try again shortly.', 'unavailable');
+  } catch (err) {
+    const ref = crypto.randomUUID().slice(0, 8);
+    // The path only: the query can hold what someone searched for. Someone leaving early isn't an outage.
+    if (!req.signal.aborted) {
+      const cause = (err as { cause?: { code?: string } }).cause?.code ?? (err as Error).name;
+      console.error(`API unreachable ref=${ref} ${req.method} ${target.pathname} ${cause}`);
+    }
+    return (err as Error).name === 'TimeoutError' ? fail(504, 'That took too long. Try again.', 'timeout', ref)
+      : fail(503, 'Polaris is unavailable right now. Try again shortly.', 'unavailable', ref);
   }
 
   const headers = new Headers();
@@ -89,6 +101,12 @@ async function forward(req: NextRequest, { params }: Ctx) {
   setBrokerCookies(headers, upstream.headers.get(BROKER_COOKIES_HEADER));
   // Streams (SSE) pass straight through, unbuffered.
   return new Response(upstream.body, { status: upstream.status, headers });
+}
+
+/** Only the paid part of the API asks for the owner's pass (docs/ARCHITECTURE.md §5.5), and only a good one leaves this server. */
+function ownerPass(req: NextRequest, part: string): Record<string, string> {
+  const pass = part === 'institutions' ? req.cookies.get(PASS_COOKIE)?.value : undefined;
+  return pass && goodPass(process.env.OWNER_KEY, pass) ? { [PASS_HEADER]: pass } : {};
 }
 
 // Broker connections are sealed cookies (flint_api/broker_jar.py), never stored
